@@ -7,4 +7,5 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [tanstackStart(), nitro(), react(), tailwindcss()],
   resolve: { tsconfigPaths: true },
+  build: { rolldownOptions: { checks: { pluginTimings: false } } },
 });

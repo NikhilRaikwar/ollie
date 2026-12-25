@@ -70,14 +70,30 @@ function Index() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          spoken_goal: demoCopy[language].request,
+          goal: demoCopy[language].request,
           language_code: language === "Hindi" ? "hi-IN" : language === "Tamil" ? "ta-IN" : "hi-IN",
-          accessibility_tree: { nodes: [{ text: "Mom chat", clickable: true }, { text: "Send message", clickable: true }] },
+          current_package: "com.example.chat",
+          ui_nodes: [{ id: "mom-chat", text: "Mom chat", clickable: true }, { id: "send-button", text: "Send message", clickable: true }],
+          step_history: [],
         }),
       });
       if (!response.ok) throw new Error("Planner request failed");
       const payload = await response.json();
-      const needsConfirmation = payload.plan?.action === "ask_confirmation" || payload.plan?.confirmation_required;
+      const needsConfirmation = payload.action === "ask_confirmation" || payload.requires_confirmation;
+      const spokenReply = payload.spoken_reply || (needsConfirmation ? "Please check before sending. Nothing has been sent." : "This is only a demo. Nothing was sent.");
+      const speech = await fetch(`${apiUrl}/api/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: spokenReply,
+          language_code: language === "Hindi" ? "hi-IN" : language === "Tamil" ? "ta-IN" : "hi-IN",
+        }),
+      });
+      if (!speech.ok) throw new Error("Voice response unavailable");
+      const audioUrl = URL.createObjectURL(await speech.blob());
+      const player = new Audio(audioUrl);
+      player.addEventListener("ended", () => URL.revokeObjectURL(audioUrl), { once: true });
+      void player.play().catch(() => undefined);
       setDemoResult(needsConfirmation ? "Ollie asks before sending. No message was sent." : "Demo complete. No real message was sent.");
     } catch {
       setDemoResult("Backend unavailable. This demo did not send a message.");
@@ -116,7 +132,7 @@ function Index() {
         </div><p className="demo-disclaimer">An interactive illustration — no real messages are sent.</p>
       </section>
       <section className="download-section content-width"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><a className="pill-button" href={releaseUrl} target="_blank" rel="noreferrer"><Smartphone size={18}/> Download APK <span>(Free & Open Source)</span><ArrowRight size={18}/></a><span className="download-note">Made for Android. Made for you.</span></section>
-      <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>{[{ q: "What is Ollie?", a: "Ollie is an open-source, voice-first Android agent designed to help with everyday tasks in Indian languages." }, { q: "Will Ollie act without asking me?", a: "You're in charge. Ollie asks for your confirmation before sending messages, making payments, or using a verification code." }, { q: "Is this the actual Android app?", a: "This repository includes the Day 1 Android skeleton. The latest APK will be linked from GitHub releases when a build is published." }].map((item) => <details key={item.q}><summary>{item.q}<span>+</span></summary><p>{item.a}</p></details>)}</section>
+      <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>{[{ q: "What is Ollie?", a: "Ollie is an open-source, voice-first Android helper designed to make everyday tasks easier in Indian languages." }, { q: "Will Ollie act without asking me?", a: "You're in charge. Ollie asks for your confirmation before sending messages, submitting forms, making payments, using a verification code, or deleting something." }, { q: "Where can I get the Android app?", a: "Download the latest APK from Ollie's GitHub Releases page. The APK build is produced by GitHub Actions." }].map((item) => <details key={item.q}><summary>{item.q}<span>+</span></summary><p>{item.a}</p></details>)}</section>
     </main>
     <footer><a className="footer-brand" href="#home"><img src={mascot.url} alt=""/>Ollie</a><p>Built with Sarvam AI <span>·</span> MIT License <span>·</span> <a href={repositoryUrl} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a></p><span className="footer-love">A little less to do. A little more you.</span>{ready && <button className="motion-control" aria-label={paused ? "Play animations" : "Pause animations"} onClick={() => setPaused(!paused)}>{paused ? <Play size={13}/> : <Pause size={13}/>} Motion {paused ? "off" : "on"}</button>}</footer>
     <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}><DialogContent className="ollie-dialog"><img className="dialog-mascot" src={mascot.url} alt="Ollie"/><DialogTitle>{detail !== null ? features[detail]?.title : "Meet Ollie"}</DialogTitle><DialogDescription>{detail !== null ? features[detail]?.detail : ""}</DialogDescription><a className="pill-button" href="#try-ollie" onClick={() => setDetail(null)}>Try the demo <ArrowRight size={17}/></a></DialogContent></Dialog>

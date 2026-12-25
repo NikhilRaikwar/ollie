@@ -11,7 +11,7 @@ val localProperties = Properties().apply {
     if (localPropertiesFile.isFile) localPropertiesFile.inputStream().use { load(it) }
 }
 val configuredBackendUrl = providers.gradleProperty("ollieBackendBaseUrl")
-    .orElse(localProperties.getProperty("ollieBackendBaseUrl", "http://10.0.2.2:8000"))
+    .orElse(localProperties.getProperty("ollieBackendBaseUrl", "https://ollie-backend-7bou.onrender.com"))
     .get()
 
 android {
@@ -23,7 +23,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.2.0-day2"
+        versionName = "0.1.0"
         buildConfigField("String", "BACKEND_BASE_URL", "\"$configuredBackendUrl\"")
     }
 

@@ -1,19 +1,29 @@
 # Ollie
 
-Ollie is a voice-first Android helper for Indian languages, built for the Sarvam Year-End Hackathon — Resolution 05: Stop Procrastinating. Ollie turns a spoken goal into one small next step and keeps the person in control of sensitive actions.
+![Sarvam Year-End Hackathon · Resolution 05 — Stop Procrastinating](https://img.shields.io/badge/Sarvam%20Year--End%20Hackathon-Resolution%2005%20%E2%80%94%20Stop%20Procrastinating-38BDF8)
 
-## Day 1 architecture
+[Live demo](https://ollie.nikhilraikwar.me/) · [Download the latest APK](https://github.com/NikhilRaikwar/ollie/releases/latest) · [Source](https://github.com/NikhilRaikwar/ollie)
 
-- **Saaras v4** transcribes Hindi, Hinglish, English, and other supported Indian languages.
-- **Sarvam 105B** plans a strict next action from the spoken goal and Android accessibility tree.
-- **Bulbul v4 Flash** speaks Ollie’s friendly response.
-- **Sarvam Document AI** parses bills, forms, and notices; Sarvam 105B explains the extracted text in the user’s language.
-- **Android AccessibilityService and overlay** provide the screen tree and a floating sky-blue Ollie. The app only runs a proposed sensitive action after a separate human confirmation.
-- **FastAPI backend proxy** keeps the Sarvam key on the server. The Android app and landing demo call this proxy; the key is never shipped to either client.
+Ollie is a voice-first Android helper for everyday tasks people keep putting off. Say what you need in Hindi, Hinglish, English, or another supported Indian language. Ollie reads the visible Android controls, proposes one next step, and asks you before a sensitive action.
 
-## Set up the backend
+## Architecture
 
-From the repository root, copy `.env.example` to `.env` and enter your Sarvam API key in `.env`. Keep that file local.
+```mermaid
+flowchart LR
+    A[Android app<br/>Accessibility + floating Ollie] -->|audio, screen controls| B[FastAPI backend proxy]
+    B --> C[Saaras v4<br/>speech to text]
+    B --> D[Sarvam 105B<br/>next action + explanation]
+    B --> E[Bulbul v4 Flash<br/>spoken reply]
+    B --> F[Sarvam Document AI<br/>bill and form parsing]
+    G[Landing page demo] -->|plan + speak| B
+    B -->|proposal / WAV / summary| A
+```
+
+The Sarvam API key stays on the backend. The Android app and browser demo only talk to Ollie’s proxy. Ollie keeps action execution behind Android Accessibility and a confirmation sheet for sending, submitting, paying, using a verification code, or deleting.
+
+## Backend setup
+
+Copy the root `.env.example` to `.env` and set `SARVAM_API_KEY` there. `.env` is ignored by Git. Install dependencies and start the proxy from the repository root:
 
 ```powershell
 uv venv backend-proxy/.venv
@@ -21,43 +31,55 @@ uv pip install --python backend-proxy/.venv/Scripts/python.exe -r backend-proxy/
 backend-proxy/.venv/Scripts/python.exe -m uvicorn app.main:app --app-dir backend-proxy --reload
 ```
 
-The local API listens at `http://localhost:8000`. Available routes are `GET /health` and `POST /api/stt`, `/api/plan`, `/api/tts`, and `/api/doc`.
+The local server listens on `http://localhost:8000`. It exposes `/health`, `/api/stt`, `/api/plan`, `/api/tts`, `/api/doc`, and `/api/voice-step`. For Render, create a Blueprint from [`backend-proxy/render.yaml`](backend-proxy/render.yaml) and enter `SARVAM_API_KEY` in Render’s environment settings.
 
-Run the live Sarvam smoke check with the same environment:
+The smoke check makes real Sarvam requests for speech recognition, planning, TTS, Document AI, and the combined voice step. It writes the generated WAV to the ignored `sarvam-output/` folder and may use API credits.
 
 ```powershell
 backend-proxy/.venv/Scripts/python.exe backend-proxy/tests/smoke_test.py
 ```
 
-The smoke check exercises planner, TTS, STT, health, and route registration. It saves its generated WAV under the ignored `sarvam-output/` folder.
+## Android setup
 
-## Set up the Android skeleton
+Open `android-app/` in Android Studio with JDK 17 and Android SDK Platform 35. The default backend address is `http://10.0.2.2:8000` for an emulator. To use a physical phone, set `ollieBackendBaseUrl=http://<computer-LAN-IP>:8000` in the ignored `android-app/local.properties` file or enter that address in Ollie’s home screen.
 
-Open `android-app/` in Android Studio with a JDK 17 installation and Android SDK 37. The default backend URL is `http://10.0.2.2:8000` for an Android emulator. For a physical phone, set `ollieBackendBaseUrl=http://<your-computer-LAN-IP>:8000` in your local Gradle properties.
-
-The app contains the floating overlay service, accessibility service, screen-tree serializer, confirmation-gated action executor, and a small HTTP client for `/api/plan`. Android requires the user to grant overlay and accessibility access in system settings.
-
-## Set up the landing page
+Build locally on Windows:
 
 ```powershell
-Copy-Item landing/.env.example landing/.env.local
+cd android-app
+.\gradlew.bat assembleDebug
+```
+
+Install `app/build/outputs/apk/debug/app-debug.apk`, grant microphone and overlay access, then enable **Ollie screen helper** in Android Accessibility settings. Wake Ollie to show the draggable bubble. Tap to record a short request; long-press for screen reading, the home screen, or hide. Review the confirmation card before Ollie executes a sensitive step.
+
+GitHub Actions builds `ollie-debug.apk` on pushes to `main` and manual runs. Pushing a `v*` tag also publishes a GitHub Release with the APK attached.
+
+## Landing page
+
+```powershell
 cd landing
 npm install
+Copy-Item .env.example .env.local
 npm run dev
 ```
 
-`VITE_API_URL` is optional. If set, the “Take Ollie for a spin” demo calls `/api/plan`; otherwise it works on its own without sending any message. Build and type-check with:
+`VITE_API_URL` is optional. Leave it unset for the standalone illustration, or set it to the backend origin to make the demo call `/api/plan` and `/api/tts`. The demo never sends a real message.
+
+Build and type-check:
 
 ```powershell
-npm run build
 npm run typecheck
+npm run build
 ```
 
-The APK link points to [the latest GitHub release](https://github.com/NikhilRaikwar/ollie/releases/latest). The source is at [github.com/NikhilRaikwar/ollie](https://github.com/NikhilRaikwar/ollie).
+## Sarvam products
 
-## Sarvam references
+- **Saaras v4** transcribes short voice commands.
+- **Sarvam 105B** proposes a schema-validated Android action and explains documents.
+- **Bulbul v4 Flash** returns playable WAV speech.
+- **Document AI / Sarvam Vision** parses bills, forms, and notices before the explanation step.
 
-The integration follows the [Sarvam AI agent instructions](https://docs.sarvam.ai/api/developer-tools/build-with-ai.md), [Python SDK docs](https://docs.sarvam.ai/api/getting-started/sdks), [Saaras speech-to-text reference](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/overview), [Bulbul text-to-speech reference](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/overview), [Chat Completions reference](https://docs.sarvam.ai/api/token-factory/chat-completions), and [Document AI overview](https://docs.sarvam.ai/doc-ai/getting-started/overview).
+The integration follows Sarvam’s [AI agent instructions](https://docs.sarvam.ai/api/developer-tools/build-with-ai.md), [SDK guide](https://docs.sarvam.ai/api/getting-started/sdks.md), [Chat Completions V2 reference](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2.md), [speech-to-text guide](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/overview.md), [text-to-speech guide](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/overview.md), and [Document AI parse reference](https://docs.sarvam.ai/api-reference/doc-ai/job/parse.md).
 
 ## License
 

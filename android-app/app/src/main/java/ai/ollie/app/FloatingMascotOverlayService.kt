@@ -518,8 +518,7 @@ class FloatingMascotOverlayService : Service() {
         val prefs = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
         val current = prefs.getString("activity_log", "").orEmpty().lines().filter(String::isNotBlank).toMutableList()
         current.add(0, line.take(100))
-        prefs.edit().putString("activity_log", current.take(5).joinToString("
-")).apply()
+        prefs.edit().putString("activity_log", current.take(5).joinToString("\n")).apply()
     }
 
     private fun createNotificationChannel() {

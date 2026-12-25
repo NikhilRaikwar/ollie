@@ -72,20 +72,24 @@ async def main() -> None:
         stt_response = await client.post(
             "/api/stt",
             files={"file": ("ollie-smoke.wav", io.BytesIO(audio_response.content), "audio/wav")},
-            data={"mode": "codemix", "language_code": "hi-IN"},
+            data={"mode": "codemix", "language_code": "unknown"},
         )
         if stt_response.status_code != 200 or not stt_response.json().get("transcript", "").strip():
             raise SystemExit(f"FAIL /api/stt did not return a transcript (HTTP {stt_response.status_code})")
-        transcript_length = len(stt_response.json()["transcript"])
-        print(f"PASS /api/stt (Saaras v4; {transcript_length} transcript characters)")
+        stt = stt_response.json()
+        transcript_length = len(stt["transcript"])
+        detected_language = stt.get("language_code")
+        if not detected_language or detected_language == "unknown":
+            raise SystemExit("FAIL /api/stt did not return Saaras's detected language")
+        print(f"PASS /api/stt (Saaras v4 auto-detected {detected_language}; {transcript_length} transcript characters)")
 
         plan_response = await client.post(
             "/api/plan",
             json={
-                "goal": "Tap the visible Network & internet button to show Wi-Fi options; do not change a setting.",
+                "goal": "Open YouTube.",
                 "language_code": "en-IN",
                 "current_package": "com.android.settings",
-                "ui_nodes": [{"id": "network", "text": "Network & internet", "clickable": True}],
+                "ui_nodes": [{"id": "app:youtube", "text": "YouTube", "package_name": "com.google.android.youtube", "clickable": True}],
                 "step_history": [],
             },
         )
@@ -94,7 +98,26 @@ async def main() -> None:
         plan = plan_response.json()
         if plan.get("model") != "sarvam-105b" or plan.get("action") not in {"tap", "type", "scroll", "open_app", "ask_confirmation", "done"}:
             raise SystemExit("FAIL /api/plan returned an invalid model or action")
-        print(f"PASS /api/plan (Sarvam 105B; action={plan['action']})")
+        if plan.get("action") != "open_app" or plan.get("requires_confirmation"):
+            raise SystemExit(f"FAIL safe YouTube launch was not returned as an immediate open_app action: {plan.get('action')}")
+        print("PASS /api/plan safe open_app (Sarvam 105B; requires_confirmation=false)")
+
+        howto_response = await client.post(
+            "/api/plan",
+            json={
+                "goal": "How do I send a photo in WhatsApp?",
+                "language_code": "en-IN",
+                "current_package": "com.whatsapp",
+                "ui_nodes": [],
+                "step_history": [],
+            },
+        )
+        if howto_response.status_code != 200:
+            raise SystemExit(f"FAIL /api/plan how-to response returned HTTP {howto_response.status_code}")
+        howto = howto_response.json()
+        if howto.get("action") != "done" or howto.get("requires_confirmation") or "would you like me" in howto.get("spoken_reply", "").lower():
+            raise SystemExit("FAIL a how-to question was not answered directly without a confirmation gate")
+        print("PASS /api/plan how-to question answered directly (action=done)")
 
         guarded_response = await client.post(
             "/api/plan",
@@ -126,7 +149,7 @@ async def main() -> None:
             "/api/voice-step",
             files={"file": ("ollie-voice-step.wav", io.BytesIO(audio_response.content), "audio/wav")},
             data={
-                "language_code": "hi-IN",
+                "language_code": "unknown",
                 "current_package": "com.android.settings",
                 "ui_nodes": '[{"id":"network","text":"Network & internet","clickable":true}]',
                 "step_history": "[]",
@@ -139,9 +162,9 @@ async def main() -> None:
             voice_wav = base64.b64decode(voice.get("audio_base64_wav", ""), validate=True)
         except Exception:
             raise SystemExit("FAIL /api/voice-step did not return base64 WAV audio") from None
-        if not voice.get("transcript") or voice.get("plan", {}).get("action") not in {"tap", "type", "scroll", "open_app", "ask_confirmation", "done"} or not voice_wav.startswith(b"RIFF"):
+        if not voice.get("transcript") or voice.get("language_code") != detected_language or voice.get("plan", {}).get("action") not in {"tap", "type", "scroll", "open_app", "ask_confirmation", "done"} or not voice_wav.startswith(b"RIFF"):
             raise SystemExit("FAIL /api/voice-step returned an incomplete voice plan")
-        print(f"PASS /api/voice-step (STT + planner + TTS; {len(voice_wav)} WAV bytes)")
+        print(f"PASS /api/voice-step (auto language={voice['language_code']}; planner + matching Bulbul TTS; {len(voice_wav)} WAV bytes)")
 
         routes = (await client.get("/openapi.json")).json().get("paths", {})
         expected = {"/health", "/api/stt", "/api/plan", "/api/tts", "/api/doc", "/api/voice-step"}

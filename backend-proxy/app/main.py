@@ -60,6 +60,7 @@ class PlanRequest(BaseModel):
 
     goal: str = Field(default="", max_length=2000)
     language_code: str = Field(default=DEFAULT_LANGUAGE, max_length=16)
+    language_style: str = Field(default="natural", max_length=32)
     current_package: str | None = Field(default=None, max_length=240)
     ui_nodes: list[Any] | dict[str, Any] = Field(default_factory=list)
     step_history: list[Any] = Field(default_factory=list)
@@ -85,6 +86,7 @@ class PlannedAction(BaseModel):
     action: NextAction
     target_node_id: str | None = None
     target_text: str | None = None
+    target_bounds: list[int] | None = None
     input_text: str | None = None
     direction: str | None = None
     package_name: str | None = None
@@ -118,8 +120,9 @@ class DocumentResponse(BaseModel):
 # The planner is not an authorization boundary. This defense-in-depth guard
 # forces a separate confirmation for sensitive goals and proposed UI actions.
 SENSITIVE_ACTION = re.compile(
-    r"\b(send|sending|bhej|bhejna|post|submit|submission|pay|payments?|upis?|"
-    r"transfer|checkout|buy|purchase|order|otp|verify|verification|code|delet(?:e|ing)|remov(?:e|ing)|cancel(?:lation)?)\b|"
+    r"\b(send|sending|post|submit|pay|payments?|upi|transfer|checkout|buy|purchase|place order|"
+    r"otp|verification code|(?:enter|type|submit) code|verify|delete|remove|cancel)\b|"
+    r"\b(bhej(?:o|na)?|jamaa? karo|bhugtaan karo|kharid(?:o|na)?|mita(?:o|na)?|hata(?:o|na)?|radd karo)\b|"
     r"मैसेज|संदेश|भेज|पोस्ट|जमा|सबमिट|भुगतान|पैसे|पेमेंट|ट्रांसफर|खरीद|ओटीपी|कोड|मिटा|हटाओ|रद्द|"
     r"செய்தி|அனுப்பு|செலுத்து|பணம்|கட்டணம்|பரிமாற்ற|வாங்கு|நீக்கு|ரத்து|"
     r"సందేశం|పంపు|చెల్లింపు|డబ్బు|ఓటీపీ|కోడ్|తొలగించు|రద్దు|"
@@ -130,6 +133,20 @@ SENSITIVE_ACTION = re.compile(
     re.IGNORECASE,
 )
 
+EXPLANATORY_QUESTION = re.compile(
+    r"(?:\b(?:how (?:do|can|to)|what is|where (?:do|can)|why does|steps to|explain how)\b|"
+    r"\b(?:kaise|kya hai|kahan|kyun|kyon)\b|"
+    r"(?:कैसे|क्या है|कहाँ|क्यों|किस तरह|किस तरह से)|"
+    r"(?:எப்படி|என்ன|எங்கே|ఎలా|ఏమిటి|ఎక్కడ|ಹೇಗೆ|ಏನು|ಎಲ್ಲಿ|কীভাবে|কি|কোথায়|"
+    r"કેવી રીતે|શું|ક્યાં|എങ്ങനെ|എന്ത്|എവിടെ|ਕਿਵੇਂ|ਕੀ|ਕਿੱਥੇ|କିପରି|କଣ|କେଉଁଠି|"
+    r"کیسے|کیا|کہاں))",
+    re.IGNORECASE,
+)
+
+
+def _is_explanatory_question(goal: str) -> bool:
+    return bool(EXPLANATORY_QUESTION.search(goal.strip()))
+
 PLAN_JSON_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -137,6 +154,7 @@ PLAN_JSON_SCHEMA = {
         "action": {"type": "string", "enum": [item.value for item in NextAction]},
         "target_node_id": {"type": ["string", "null"]},
         "target_text": {"type": ["string", "null"]},
+        "target_bounds": {"type": ["array", "null"], "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
         "input_text": {"type": ["string", "null"]},
         "direction": {"type": ["string", "null"], "enum": ["up", "down", "left", "right", None]},
         "package_name": {"type": ["string", "null"]},
@@ -145,7 +163,7 @@ PLAN_JSON_SCHEMA = {
         "reasoning_short": {"type": "string"},
     },
     "required": [
-        "action", "target_node_id", "target_text", "input_text", "direction",
+        "action", "target_node_id", "target_text", "target_bounds", "input_text", "direction",
         "package_name", "requires_confirmation", "spoken_reply", "reasoning_short",
     ],
 }
@@ -175,7 +193,124 @@ def _get_message_content(response: Any) -> str:
     return content
 
 
-def _safe_plan(content: str, goal: str, current_package: str | None) -> PlannedAction:
+def _question_answer_fallback(language_code: str, language_style: str) -> str:
+    answers = {
+        "en-IN": "I’ll explain the steps directly. Open the relevant app and follow its on-screen prompts. I’ll pause before anything is sent, paid, or deleted.",
+        "hi-IN": "मैं सीधे तरीका बताता हूँ। संबंधित ऐप खोलें और स्क्रीन पर दिए चरणों का पालन करें। भेजने, भुगतान या हटाने से पहले मैं रुकूँगा।",
+        "bn-IN": "আমি সরাসরি ধাপগুলো বলছি। সংশ্লিষ্ট অ্যাপ খুলে পর্দায় দেখানো নির্দেশ মেনে চলুন। পাঠানো, পেমেন্ট বা মুছে ফেলার আগে আমি থামব।",
+        "gu-IN": "હું સીધા પગલાં સમજાવું છું. સંબંધિત ઍપ ખોલો અને સ્ક્રીન પરની સૂચનાઓ અનુસરો. મોકલતા, ચુકવણી કરતા અથવા કાઢી નાખતા પહેલાં હું અટકીશ.",
+        "kn-IN": "ನಾನು ನೇರವಾಗಿ ಹಂತಗಳನ್ನು ಹೇಳುತ್ತೇನೆ. ಸಂಬಂಧಿತ ಆ್ಯಪ್ ತೆರೆಯಿರಿ ಮತ್ತು ಪರದೆಯ ಸೂಚನೆಗಳನ್ನು ಅನುಸರಿಸಿ. ಕಳುಹಿಸುವ, ಪಾವತಿ ಮಾಡುವ ಅಥವಾ ಅಳಿಸುವ ಮೊದಲು ನಾನು ನಿಲ್ಲುತ್ತೇನೆ.",
+        "ml-IN": "ഞാൻ ഘട്ടങ്ങൾ നേരിട്ട് പറയാം. ബന്ധപ്പെട്ട ആപ്പ് തുറന്ന് സ്ക്രീനിലെ നിർദ്ദേശങ്ങൾ പാലിക്കുക. അയയ്ക്കുന്നതിനോ പണമടയ്ക്കുന്നതിനോ നീക്കം ചെയ്യുന്നതിനോ മുമ്പ് ഞാൻ നിർത്തും.",
+        "mr-IN": "मी थेट पायऱ्या सांगतो. संबंधित ॲप उघडा आणि स्क्रीनवरील सूचना पाळा. पाठवणे, पैसे देणे किंवा हटवणे यापूर्वी मी थांबेन.",
+        "od-IN": "ମୁଁ ସିଧାସଳଖ ପଦକ୍ଷେପ କହୁଛି। ସମ୍ପୃକ୍ତ ଆପ୍ ଖୋଲି ସ୍କ୍ରିନର ନିର୍ଦ୍ଦେଶ ମାନନ୍ତୁ। ପଠାଇବା, ଟଙ୍କା ଦେବା କିମ୍ବା ହଟାଇବା ପୂର୍ବରୁ ମୁଁ ଅଟକିବି।",
+        "pa-IN": "ਮੈਂ ਸਿੱਧੇ ਕਦਮ ਦੱਸਦਾ ਹਾਂ। ਸੰਬੰਧਿਤ ਐਪ ਖੋਲ੍ਹੋ ਅਤੇ ਸਕ੍ਰੀਨ ਉੱਤੇ ਦਿੱਤੀਆਂ ਹਦਾਇਤਾਂ ਮੰਨੋ। ਭੇਜਣ, ਭੁਗਤਾਨ ਜਾਂ ਮਿਟਾਉਣ ਤੋਂ ਪਹਿਲਾਂ ਮੈਂ ਰੁਕਾਂਗਾ।",
+        "ta-IN": "நேரடியாக படிகளைச் சொல்கிறேன். தொடர்புடைய செயலியைத் திறந்து திரையில் உள்ள வழிமுறைகளைப் பின்பற்றுங்கள். அனுப்புதல், பணம் செலுத்துதல் அல்லது நீக்குவதற்கு முன் நான் நிறுத்துவேன்.",
+        "te-IN": "నేను నేరుగా దశలు చెబుతాను. సంబంధిత యాప్ తెరిచి స్క్రీన్‌పై సూచనలు అనుసరించండి. పంపడం, చెల్లించడం లేదా తొలగించే ముందు నేను ఆగుతాను.",
+    }
+    if language_code == "hi-IN" and language_style == "code_mixed":
+        return "Main seedhe steps bataata hoon. Relevant app kholiye aur screen par diye prompts follow kijiye. Message send, payment, ya delete karne se pehle main rukunga."
+    return answers.get(language_code, answers["en-IN"])
+
+
+def _sensitive_confirmation_text(language_code: str) -> str:
+    messages = {
+        "en-IN": "This step can send a message, submit a form, pay, use a verification code, or delete data. Please review it and confirm before I continue.",
+        "hi-IN": "यह कदम संदेश भेज सकता है, फ़ॉर्म जमा कर सकता है, भुगतान कर सकता है, सत्यापन कोड इस्तेमाल कर सकता है या डेटा मिटा सकता है। आगे बढ़ने से पहले कृपया जाँचकर पुष्टि करें।",
+        "bn-IN": "এই ধাপে বার্তা পাঠানো, ফর্ম জমা, পেমেন্ট, যাচাইকরণ কোড ব্যবহার বা তথ্য মুছে ফেলা হতে পারে। এগোনোর আগে দেখে নিশ্চিত করুন।",
+        "gu-IN": "આ પગલામાં સંદેશ મોકલવો, ફોર્મ સબમિટ કરવું, ચુકવણી કરવી, ચકાસણી કોડ વાપરવો અથવા ડેટા કાઢી નાખવો થઈ શકે છે. આગળ વધતા પહેલાં તપાસીને પુષ્ટિ કરો.",
+        "kn-IN": "ಈ ಹಂತದಲ್ಲಿ ಸಂದೇಶ ಕಳುಹಿಸುವುದು, ಫಾರ್ಮ್ ಸಲ್ಲಿಸುವುದು, ಪಾವತಿ ಮಾಡುವುದು, ಪರಿಶೀಲನಾ ಕೋಡ್ ಬಳಸುವುದು ಅಥವಾ ಡೇಟಾ ಅಳಿಸುವುದು ಇರಬಹುದು. ಮುಂದುವರಿಯುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಿ.",
+        "ml-IN": "ഈ ഘട്ടത്തിൽ സന്ദേശം അയയ്ക്കുകയോ ഫോം സമർപ്പിക്കുകയോ പണമടയ്ക്കുകയോ സ്ഥിരീകരണ കോഡ് ഉപയോഗിക്കുകയോ ഡാറ്റ നീക്കുകയോ ചെയ്യാം. തുടരുന്നതിന് മുമ്പ് പരിശോധിച്ച് ഉറപ്പാക്കുക.",
+        "mr-IN": "या पायरीत संदेश पाठवणे, फॉर्म जमा करणे, पैसे देणे, पडताळणी कोड वापरणे किंवा माहिती हटवणे असू शकते. पुढे जाण्यापूर्वी तपासून पुष्टी करा.",
+        "od-IN": "ଏହି ପଦକ୍ଷେପରେ ବାର୍ତ୍ତା ପଠାଇବା, ଫର୍ମ ଦାଖଲ, ଦେୟ, ଯାଞ୍ଚ କୋଡ୍ ବ୍ୟବହାର କିମ୍ବା ତଥ୍ୟ ହଟାଇବା ହୋଇପାରେ। ଆଗକୁ ଯିବା ପୂର୍ବରୁ ଯାଞ୍ଚ କରି ନିଶ୍ଚିତ କରନ୍ତୁ।",
+        "pa-IN": "ਇਸ ਕਦਮ ਵਿੱਚ ਸੁਨੇਹਾ ਭੇਜਣਾ, ਫਾਰਮ ਜਮ੍ਹਾਂ ਕਰਨਾ, ਭੁਗਤਾਨ, ਤਸਦੀਕ ਕੋਡ ਵਰਤਣਾ ਜਾਂ ਡਾਟਾ ਮਿਟਾਉਣਾ ਹੋ ਸਕਦਾ ਹੈ। ਅੱਗੇ ਜਾਣ ਤੋਂ ਪਹਿਲਾਂ ਜਾਂਚ ਕੇ ਪੁਸ਼ਟੀ ਕਰੋ।",
+        "ta-IN": "இந்த படியில் செய்தி அனுப்புதல், படிவம் சமர்ப்பித்தல், பணம் செலுத்துதல், சரிபார்ப்பு குறியீடு பயன்படுத்துதல் அல்லது தரவை நீக்குதல் இருக்கலாம். தொடர்வதற்கு முன் சரிபார்த்து உறுதிப்படுத்துங்கள்.",
+        "te-IN": "ఈ దశలో సందేశం పంపడం, ఫారమ్ సమర్పించడం, చెల్లింపు, ధృవీకరణ కోడ్ వాడడం లేదా డేటా తొలగించడం ఉండవచ్చు. కొనసాగించే ముందు చూసి నిర్ధారించండి.",
+    }
+    return messages.get(language_code, messages["en-IN"])
+
+
+def _explicit_app_name(goal: str) -> str | None:
+    if SENSITIVE_ACTION.search(goal):
+        return None
+    english = re.fullmatch(
+        r"\s*(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 .&_-]{0,59}?)\s*[.!?]*\s*",
+        goal,
+        re.IGNORECASE,
+    )
+    if english:
+        name = re.sub(r"\s+app$", "", english.group(1).strip(), flags=re.IGNORECASE).strip()
+        return name or None
+
+    known_apps = ("YouTube", "WhatsApp", "Instagram", "Settings", "Chrome", "Calculator", "Camera", "Phone")
+    lower_goal = goal.lower()
+    launch_word = re.search(r"(?:khol do|kholo|kholna|chalao|खोल दो|खोलो|खोल|திற|తెరువు|ತೆರೆ|کھولو)\s*[.!?]*\s*$", lower_goal)
+    if not launch_word:
+        return None
+    for app_name in known_apps:
+        if app_name.lower() in lower_goal:
+            return app_name
+    return None
+
+
+def _app_open_reply(app_name: str, language_code: str, language_style: str) -> str:
+    if language_code == "hi-IN" and language_style == "code_mixed":
+        return f"{app_name} khol raha hoon."
+    suffixes = {
+        "en-IN": "Opening {app}.",
+        "hi-IN": "{app} खोल रहा हूँ।",
+        "bn-IN": "{app} খুলছি।",
+        "gu-IN": "{app} ખોલી રહ્યો છું.",
+        "kn-IN": "{app} ತೆರೆಯುತ್ತಿದ್ದೇನೆ.",
+        "ml-IN": "{app} തുറക്കുന്നു.",
+        "mr-IN": "{app} उघडत आहे.",
+        "od-IN": "{app} ଖୋଲୁଛି।",
+        "pa-IN": "{app} ਖੋਲ੍ਹ ਰਿਹਾ ਹਾਂ।",
+        "ta-IN": "{app} திறக்கிறேன்.",
+        "te-IN": "{app} తెరుస్తున్నాను.",
+    }
+    return suffixes.get(language_code, suffixes["en-IN"]).format(app=app_name)
+
+
+def _sensitive_control(goal: str, ui_nodes: list[Any] | dict[str, Any]) -> dict[str, Any] | None:
+    lower_goal = goal.lower()
+    target_words: set[str] = set()
+    if re.search(r"send|message|bhej|भेज|संदेश|அனுப்பு|పంపు|ಕಳುಹಿಸு|পাঠাও|મોકલો|ਭੇਜ|പഠ|પଠାଅ", lower_goal):
+        target_words.update({"send", "post", "publish", "भेज", "അனுப்பு", "పంపు"})
+    if re.search(r"post|publish|पोस्ट|ਪੋਸਟ", lower_goal):
+        target_words.update({"post", "publish"})
+    if re.search(r"pay|payment|upi|checkout|purchase|order|भुगतान|पेमेंट|பணம்|చెల్లింపు|ಪಾವತಿ|પેમેન્ટ", lower_goal):
+        target_words.update({"pay", "pay now", "payment", "checkout", "place order", "confirm payment"})
+    if re.search(r"submit|form|जमा|सबमिट|படிவம்|ఫారమ్", lower_goal):
+        target_words.update({"submit", "submit form", "save", "continue"})
+    if re.search(r"otp|verification|verify|code|ओटीपी|कोड|ಒಟಿಪಿ|ઓટીપી", lower_goal):
+        target_words.update({"verify", "submit", "continue"})
+    if re.search(r"delete|remove|delet|हट|मिट|நீக்கு|తొలగ|அழி", lower_goal):
+        target_words.update({"delete", "remove", "trash"})
+    if re.search(r"cancel|रद्द|ரத்து|రద్దు|ರದ್ದು", lower_goal):
+        target_words.add("cancel")
+    if not target_words:
+        return None
+
+    nodes = ui_nodes if isinstance(ui_nodes, list) else ui_nodes.get("nodes", [])
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if not isinstance(node, dict) or not node.get("clickable"):
+            continue
+        label = " ".join(str(node.get(key, "")) for key in ("text", "contentDescription", "id")).lower()
+        if any(word in label for word in target_words):
+            return node
+    return None
+
+
+def _safe_plan(
+    content: str,
+    goal: str,
+    current_package: str | None,
+    language_code: str = "en-IN",
+    language_style: str = "natural",
+    ui_nodes: list[Any] | dict[str, Any] | None = None,
+) -> PlannedAction:
     try:
         plan = PlannedAction.model_validate_json(content)
     except Exception:
@@ -186,30 +321,83 @@ def _safe_plan(content: str, goal: str, current_package: str | None) -> PlannedA
             input_text=None,
             direction=None,
             package_name=current_package,
-            requires_confirmation=True,
-            spoken_reply="I couldn’t safely validate the next step. Please review the screen and tell me what to do.",
+            requires_confirmation=False,
+            spoken_reply="I couldn’t understand the current screen. Tell me what you want help with.",
             reasoning_short="Planner output did not match the required action schema.",
         )
 
-    sensitive_context = " ".join(
-        filter(None, [goal, plan.target_node_id, plan.target_text, plan.input_text, plan.package_name, plan.spoken_reply])
-    )
-    if plan.action == NextAction.ASK_CONFIRMATION or SENSITIVE_ACTION.search(sensitive_context):
-        plan.requires_confirmation = True
-        if SENSITIVE_ACTION.search(sensitive_context) and plan.action != NextAction.ASK_CONFIRMATION:
-            plan.spoken_reply = (
-                "This step can send, submit, pay, use a verification code, or delete something. "
-                "Please review it and confirm before I continue."
-            )
-            plan.reasoning_short = "Sensitive action held for explicit user confirmation."
-    if plan.action == NextAction.OPEN_APP and not plan.package_name:
-        return PlannedAction(
-            action=NextAction.ASK_CONFIRMATION,
-            package_name=current_package,
-            requires_confirmation=True,
-            spoken_reply="I couldn’t identify that app safely. Please choose the app and try again.",
-            reasoning_short="open_app requires a package name.",
+    if _is_explanatory_question(goal):
+        plan.action = NextAction.DONE
+        plan.requires_confirmation = False
+        plan.target_node_id = None
+        plan.target_bounds = None
+        plan.input_text = None
+        plan.direction = None
+        plan.package_name = None
+        if re.search(r"\b(?:do you want me|would you like me|shall i)\b", plan.spoken_reply, re.IGNORECASE):
+            plan.spoken_reply = _question_answer_fallback(language_code, language_style)
+        return plan
+
+    explicit_app_name = _explicit_app_name(goal)
+    if explicit_app_name:
+        plan.action = NextAction.OPEN_APP
+        plan.target_node_id = None
+        plan.target_text = explicit_app_name
+        plan.target_bounds = None
+        plan.input_text = None
+        plan.direction = None
+        plan.package_name = None
+        plan.requires_confirmation = False
+        plan.spoken_reply = _app_open_reply(explicit_app_name, language_code, language_style)
+        plan.reasoning_short = "Explicit safe app launch request."
+        return plan
+
+    if SENSITIVE_ACTION.search(goal):
+        control = _sensitive_control(goal, ui_nodes or [])
+        if control:
+            plan.action = NextAction.TAP
+            plan.target_node_id = str(control.get("id") or "") or None
+            plan.target_text = str(control.get("text") or control.get("contentDescription") or "") or None
+            bounds = control.get("bounds")
+            plan.target_bounds = bounds if isinstance(bounds, list) and len(bounds) == 4 else None
+            plan.input_text = None
+            plan.direction = None
+            plan.requires_confirmation = True
+            plan.spoken_reply = _sensitive_confirmation_text(language_code)
+            plan.reasoning_short = "Sensitive control held for explicit user confirmation."
+            return plan
+    if plan.action == NextAction.ASK_CONFIRMATION and SENSITIVE_ACTION.search(goal):
+        plan.requires_confirmation = False
+        return plan
+
+    # Safe navigation never gets gated by a sensitive word elsewhere in the goal.
+    if plan.action in {NextAction.OPEN_APP, NextAction.SCROLL, NextAction.DONE}:
+        plan.requires_confirmation = False
+        if plan.action == NextAction.OPEN_APP and not plan.package_name and not plan.target_text:
+            plan.action = NextAction.ASK_CONFIRMATION
+            plan.spoken_reply = "Which app would you like me to open?"
+            plan.reasoning_short = "The requested app could not be identified."
+        return plan
+
+    target_context = " ".join(filter(None, [plan.target_node_id, plan.target_text]))
+    requires_confirmation = bool(SENSITIVE_ACTION.search(target_context))
+    if plan.action == NextAction.TYPE:
+        requires_confirmation = bool(
+            re.search(r"otp|verification code|enter code|type code|ओटीपी|कोड|ಒಟಿಪಿ|ઓટીપી", target_context, re.IGNORECASE)
         )
+    if plan.action == NextAction.TAP and SENSITIVE_ACTION.search(goal):
+        control = _sensitive_control(goal, ui_nodes or [])
+        if control:
+            control_id = str(control.get("id") or "")
+            control_text = str(control.get("text") or control.get("contentDescription") or "")
+            requires_confirmation = requires_confirmation or (
+                (plan.target_node_id and plan.target_node_id == control_id)
+                or (plan.target_text and plan.target_text.lower() in control_text.lower())
+            )
+    plan.requires_confirmation = requires_confirmation
+    if plan.requires_confirmation:
+        plan.spoken_reply = _sensitive_confirmation_text(language_code)
+        plan.reasoning_short = "Sensitive action held for explicit user confirmation."
     return plan
 
 
@@ -253,16 +441,21 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
     system = (
         "You are Ollie, a cautious Android accessibility helper. Return exactly one object matching the supplied JSON schema. "
         "Use only node IDs, labels, and app packages present in the input. Never invent a target, package, or input. "
-        "Do not execute actions. Mark requires_confirmation true and use ask_confirmation before a message send, form submit, "
-        "payment, OTP/verification-code step, delete, removal, or cancellation. Use ask_confirmation for ambiguity or missing UI. "
-        "Use the user’s language for spoken_reply. Keep reasoning_short brief. A normal next UI operation should be one action. "
-        "For a sensitive operation that has a clear visible control, return that exact action with requires_confirmation=true "
-        "so Ollie can show it and wait for the user; use ask_confirmation only when the exact action is still ambiguous."
+        "For open_app, use the app package from a launcher node when available; otherwise put the spoken app label in target_text and leave package_name null. "
+        "Do not execute actions. Safe open_app, scroll, non-destructive navigation, and done actions MUST have "
+        "requires_confirmation=false and happen immediately. Set requires_confirmation=true ONLY for actually sending a "
+        "message/post, paying/UPI/checkout, entering or submitting OTP/verification codes, submitting a form, or deleting data. "
+        "If the user asks a how-to or information question, answer it directly with action=done and a helpful spoken_reply; "
+        "never ask whether they want an explanation. Use action=ask_confirmation only to clarify genuinely missing information, "
+        "not as a confirmation gate for a safe step. Use the exact detected language code and requested style for spoken_reply. "
+        "Keep reasoning_short brief. A normal next UI operation should be one action. "
+        "For a sensitive operation that has a clear visible control, return that exact action with requires_confirmation=true."
     )
     user = json.dumps(
         {
             "goal": request.goal,
             "language_code": request.language_code,
+            "language_style": request.language_style,
             "current_package": request.current_package,
             "ui_nodes": request.ui_nodes,
             "step_history": request.step_history[-6:],
@@ -278,7 +471,14 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         },
         max_tokens=1000,
     )
-    return _safe_plan(_get_message_content(response), request.goal, request.current_package)
+    return _safe_plan(
+        _get_message_content(response),
+        request.goal,
+        request.current_package,
+        request.language_code,
+        request.language_style,
+        request.ui_nodes,
+    )
 
 
 app = FastAPI(title="Ollie Backend Proxy", version="0.2.0")
@@ -311,7 +511,7 @@ def health() -> dict[str, Any]:
 def speech_to_text(
     file: UploadFile = File(...),
     mode: str = Form(default=STT_MODE),
-    language_code: str | None = Form(default=None),
+    language_code: str | None = Form(default="unknown"),
 ) -> dict[str, Any]:
     allowed_modes = {"transcribe", "translate", "verbatim", "translit", "codemix"}
     allowed_extensions = {".wav", ".m4a", ".3gp", ".webm", ".ogg"}
@@ -325,7 +525,7 @@ def speech_to_text(
     if not audio:
         raise HTTPException(status_code=422, detail="The uploaded audio is empty.")
     try:
-        return _transcribe(sarvam_client(), audio, Path(file.filename or "audio.wav").name, mode, language_code)
+        return _transcribe(sarvam_client(), audio, Path(file.filename or "audio.wav").name, mode, language_code or "unknown")
     except HTTPException:
         raise
     except Exception:
@@ -426,7 +626,7 @@ def voice_step(
     file: UploadFile = File(...),
     ui_nodes: str = Form(default="[]"),
     current_package: str | None = Form(default=None),
-    language_code: str = Form(default=DEFAULT_LANGUAGE),
+    language_code: str = Form(default="unknown"),
     step_history: str = Form(default="[]"),
 ) -> dict[str, Any]:
     allowed_extensions = {".wav", ".m4a", ".3gp", ".webm", ".ogg"}
@@ -443,13 +643,21 @@ def voice_step(
         if not isinstance(nodes, (list, dict)) or not isinstance(history, list):
             raise ValueError("UI snapshot and step history must be JSON arrays or objects")
         client = sarvam_client()
-        transcript = _transcribe(client, audio, Path(file.filename or "audio.wav").name, STT_MODE, language_code)
-        planned = _plan(client, PlanRequest(goal=transcript["transcript"], language_code=language_code, current_package=current_package, ui_nodes=nodes, step_history=history))
+        transcript = _transcribe(client, audio, Path(file.filename or "audio.wav").name, STT_MODE, language_code or "unknown")
+        detected_language = transcript.get("language_code") or (language_code if language_code != "unknown" else DEFAULT_LANGUAGE)
+        text = transcript["transcript"]
+        has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
+        has_latin_words = bool(re.search(r"\b[A-Za-z]{2,}\b", text))
+        language_style = "code_mixed" if detected_language == "hi-IN" and has_latin_words else "natural"
+        if has_devanagari and has_latin_words:
+            language_style = "code_mixed"
+        planned = _plan(client, PlanRequest(goal=text, language_code=detected_language, language_style=language_style, current_package=current_package, ui_nodes=nodes, step_history=history))
         spoken = planned.spoken_reply
-        spoken_audio = _synthesize(client, spoken, language_code)
+        spoken_audio = _synthesize(client, spoken, detected_language)
         return {
             "transcript": transcript["transcript"],
-            "language_code": transcript["language_code"],
+            "language_code": detected_language,
+            "language_style": language_style,
             "plan": {"model": LLM_MODEL, **planned.model_dump()},
             "audio_base64_wav": base64.b64encode(spoken_audio).decode("ascii"),
         }

@@ -43,17 +43,23 @@ class OllieAccessibilityService : AccessibilityService() {
         if (plan.optBoolean("requires_confirmation") && !userConfirmed) return false
 
         if (action == "open_app") {
-            val packageName = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" } ?: return false
+            val requestedApp = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" }
+                ?: plan.optString("target_text").takeUnless { it.isBlank() || it == "null" }
+                ?: return false
+            val packageName = resolveLauncherPackage(requestedApp) ?: return false
             val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return false
             launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launch)
             return true
         }
 
+        // Always read the live root after a confirmation sheet closes. Accessibility nodes
+        // from an earlier snapshot may have gone stale while the user was deciding.
         val root = rootInActiveWindow ?: return false
         val targetId = plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" }
         val targetText = plan.optString("target_text").takeUnless { it.isBlank() || it == "null" }
-        val target = findTarget(root, targetId, targetText)
+        val targetBounds = plan.optJSONArray("target_bounds")
+        val target = findTarget(root, targetId, targetText, targetBounds)
         return when (action) {
             "tap" -> clickTarget(target)
             "type" -> {
@@ -104,9 +110,10 @@ class OllieAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findTarget(root: AccessibilityNodeInfo, targetId: String?, targetText: String?): AccessibilityNodeInfo? {
-        if (targetId.isNullOrBlank() && targetText.isNullOrBlank()) return null
+    private fun findTarget(root: AccessibilityNodeInfo, targetId: String?, targetText: String?, targetBounds: JSONArray?): AccessibilityNodeInfo? {
+        if (targetId.isNullOrBlank() && targetText.isNullOrBlank() && (targetBounds == null || targetBounds.length() < 4)) return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
+        val candidates = ArrayList<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
@@ -115,10 +122,56 @@ class OllieAccessibilityService : AccessibilityService() {
             val idMatch = !targetId.isNullOrBlank() && (nodeId.equals(targetId, true) || nodeId.endsWith(":id/$targetId", true))
             val textMatch = !targetText.isNullOrBlank() && label.contains(targetText, ignoreCase = true)
             if (idMatch || textMatch) return node
+            candidates.add(node)
             for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
         }
-        return null
+        if (targetBounds == null || targetBounds.length() < 4) return null
+        val expected = Rect(targetBounds.optInt(0), targetBounds.optInt(1), targetBounds.optInt(2), targetBounds.optInt(3))
+        if (expected.isEmpty) return null
+        return candidates
+            .map { node -> node to Rect().also(node::getBoundsInScreen) }
+            .filter { (_, bounds) -> !bounds.isEmpty && Rect.intersects(bounds, expected) }
+            .minByOrNull { (_, bounds) ->
+                val dx = (bounds.centerX() - expected.centerX()).toLong()
+                val dy = (bounds.centerY() - expected.centerY()).toLong()
+                dx * dx + dy * dy
+            }?.first
     }
+
+    private fun resolveLauncherPackage(requested: String): String? {
+        val raw = requested.trim()
+        if (raw.matches(Regex("(?:com|org)\\.[A-Za-z0-9_.]+"))) {
+            return packageManager.getLaunchIntentForPackage(raw)?.let { raw }
+        }
+        val normalized = normalizeLabel(raw)
+        val aliases = mapOf(
+            "youtube" to setOf("youtube", "yt"),
+            "whatsapp" to setOf("whatsapp", "whats app"),
+            "instagram" to setOf("instagram", "insta"),
+            "settings" to setOf("settings", "phone settings"),
+            "chrome" to setOf("chrome", "google chrome"),
+            "calculator" to setOf("calculator", "calc"),
+            "camera" to setOf("camera", "photo camera"),
+            "phone" to setOf("phone", "dialer", "telephone"),
+        )
+        val target = aliases.entries.firstOrNull { (_, names) -> names.any { normalized == it || normalized.contains(it) } }?.key ?: normalized
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val matches = packageManager.queryIntentActivities(launcher, 0)
+        return matches.firstOrNull { info ->
+            val label = normalizeLabel(info.loadLabel(packageManager).toString())
+            val packageName = info.activityInfo.packageName
+            label == target || label.contains(target) || target.contains(label) ||
+                (target == "youtube" && packageName == "com.google.android.youtube") ||
+                (target == "whatsapp" && packageName == "com.whatsapp") ||
+                (target == "instagram" && packageName == "com.instagram.android") ||
+                (target == "chrome" && packageName in setOf("com.android.chrome", "com.chrome.beta")) ||
+                (target == "calculator" && packageName.contains("calculator", true)) ||
+                (target == "camera" && packageName.contains("camera", true)) ||
+                (target == "phone" && (packageName.contains("dialer", true) || packageName.contains("phone", true)))
+        }?.activityInfo?.packageName
+    }
+
+    private fun normalizeLabel(value: String): String = value.lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
 
     private fun clickTarget(node: AccessibilityNodeInfo?): Boolean {
         if (node == null) return false

@@ -27,6 +27,7 @@ object BackendClient {
         currentPackage: String?,
         uiNodes: JSONArray,
         stepHistory: JSONArray,
+        languageStyle: String = "natural",
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback) {
         postJson(
@@ -34,6 +35,7 @@ object BackendClient {
             JSONObject()
                 .put("goal", goal)
                 .put("language_code", languageCode)
+                .put("language_style", languageStyle)
                 .put("current_package", currentPackage)
                 .put("ui_nodes", uiNodes)
                 .put("step_history", stepHistory),

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
@@ -45,7 +46,8 @@ class FloatingMascotOverlayService : Service() {
     private var confirmationView: LinearLayout? = null
     private var pendingAction: JSONObject? = null
     private var currentGoal: String = ""
-    private var currentLanguage: String = "hi-IN"
+    private var currentLanguage: String = "unknown"
+    private var currentLanguageStyle: String = "natural"
     private var baseUrl: String = BuildConfig.BACKEND_BASE_URL.trimEnd('/')
     private var history = JSONArray()
     private var loopStep = 0
@@ -80,6 +82,13 @@ class FloatingMascotOverlayService : Service() {
         }
         currentLanguage = intent?.getStringExtra(EXTRA_LANGUAGE) ?: currentLanguage
         baseUrl = intent?.getStringExtra(EXTRA_BASE_URL)?.trimEnd('/') ?: baseUrl
+        showOverlay()
+        if (confirmationView == null) {
+            PendingActionController.current()?.let { restored ->
+                pendingAction = restored
+                showConfirmation(restored)
+            }
+        }
         return START_STICKY
     }
 
@@ -100,6 +109,14 @@ class FloatingMascotOverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun showOverlay() {
+        val manager = windowManager ?: return
+        val existing = root
+        val existingParams = layout
+        if (existing != null && existing.isAttachedToWindow && existingParams != null) {
+            runCatching { manager.updateViewLayout(existing, existingParams) }
+            return
+        }
+        if (existing != null) runCatching { manager.removeView(existing) }
         val size = dp(68)
         val rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,7 +178,20 @@ class FloatingMascotOverlayService : Service() {
         root = rootView
         layout = params
         button.setOnTouchListener { view, event -> handleTouch(view, event) }
-        windowManager?.addView(rootView, params)
+        if (rootView.isAttachedToWindow) {
+            runCatching { manager.updateViewLayout(rootView, params) }
+        } else {
+            runCatching { manager.addView(rootView, params) }.onFailure {
+                if (it is IllegalArgumentException && rootView.isAttachedToWindow) {
+                    runCatching { manager.updateViewLayout(rootView, params) }
+                } else {
+                    root = null
+                    bubble = null
+                    menu = null
+                    setState("Overlay unavailable")
+                }
+            }
+        }
     }
 
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
@@ -267,6 +297,8 @@ class FloatingMascotOverlayService : Service() {
             result.onSuccess { payload ->
                 if (taskCancelled) return@onSuccess
                 currentGoal = payload.optString("transcript")
+                currentLanguage = payload.optString("language_code").takeUnless { it.isBlank() || it == "null" } ?: currentLanguage
+                currentLanguageStyle = payload.optString("language_style", "natural")
                 val plan = payload.optJSONObject("plan")
                 if (plan == null || currentGoal.isBlank()) {
                     setState("Couldn’t hear that")
@@ -283,14 +315,15 @@ class FloatingMascotOverlayService : Service() {
 
     private fun acceptPlan(plan: JSONObject, steps: JSONArray, step: Int, audio: ByteArray?) {
         if (taskCancelled) return
-        val confirmation = plan.optBoolean("requires_confirmation") || plan.optString("action") == "ask_confirmation"
+        val confirmation = plan.optBoolean("requires_confirmation")
         val spoken = audio ?: ByteArray(0)
         if (confirmation) {
-            pendingAction = plan
+            pendingAction = JSONObject(plan.toString())
+            PendingActionController.save(plan)
             setState("Your choice")
             showConfirmation(plan)
             if (spoken.isNotEmpty()) playWav(spoken)
-            addActivity("Ollie asked before ${actionPreview(plan)}")
+            addActivity("Needs your okay: ${actionPreview(plan)}")
             return
         }
         if (spoken.isNotEmpty()) playWav(spoken)
@@ -300,9 +333,13 @@ class FloatingMascotOverlayService : Service() {
     private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int) {
         if (taskCancelled) return
         val action = plan.optString("action")
+        if (action == "ask_confirmation") {
+            setState("Ready")
+            return
+        }
         if (action == "done") {
             setState("All set")
-            addActivity(plan.optString("spoken_reply", "Finished a small task"))
+            addActivity(doneActivity(currentGoal))
             return
         }
         val service = OllieAccessibilityService.current()
@@ -318,7 +355,7 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text")).put("reasoning_short", plan.optString("reasoning_short")))
-        addActivity("${action.replace('_', ' ').replaceFirstChar { it.titlecase(Locale.getDefault()) }} ${plan.optString("target_text")}".trim())
+        addActivity(actionActivity(plan))
         if (step >= 5) {
             setState("Paused after six steps")
             return
@@ -326,16 +363,17 @@ class FloatingMascotOverlayService : Service() {
         setState("Thinking…")
         handler.postDelayed({
             val nextSnapshot = service.snapshotActiveWindow()
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle) { result ->
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
                     val nextPlan = JSONObject().apply {
                         put("model", next.optString("model")); put("action", next.optString("action"))
                         put("target_node_id", next.opt("target_node_id")); put("target_text", next.opt("target_text"))
+                        put("target_bounds", next.opt("target_bounds"))
                         put("input_text", next.opt("input_text")); put("direction", next.opt("direction")); put("package_name", next.opt("package_name"))
                         put("requires_confirmation", next.optBoolean("requires_confirmation")); put("spoken_reply", next.optString("spoken_reply")); put("reasoning_short", next.optString("reasoning_short"))
                     }
-                    if (nextPlan.optBoolean("requires_confirmation") || nextPlan.optString("action") == "ask_confirmation") {
+                    if (nextPlan.optBoolean("requires_confirmation")) {
                         acceptPlan(nextPlan, steps, step + 1, null)
                     } else {
                         BackendClient.synthesize(baseUrl, nextPlan.optString("spoken_reply"), currentLanguage) { speech ->
@@ -355,53 +393,55 @@ class FloatingMascotOverlayService : Service() {
             setBackgroundColor(0xFFFDFBF7.toInt())
             elevation = dp(12).toFloat()
         }
-        panel.addView(TextView(this).apply {
-            text = "Ollie would like to check with you"
-            textSize = 19f
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        heading.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ollie_plush)
+            contentDescription = "Ollie"
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        heading.addView(TextView(this).apply {
+            text = "Ollie wants to check one thing"
+            textSize = 18f
             setTextColor(0xFF263744.toInt())
             setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(10), 0, 0, 0)
         })
+        panel.addView(heading)
         panel.addView(TextView(this).apply {
-            text = plan.optString("spoken_reply", "Please review this step before Ollie continues.")
+            text = plan.optString("spoken_reply", "This action needs your approval before I continue.")
             textSize = 15f
             setTextColor(0xFF53636C.toInt())
-            setPadding(0, dp(8), 0, dp(7))
+            setPadding(0, dp(10), 0, dp(12))
         })
         panel.addView(TextView(this).apply {
-            text = actionPreview(plan)
+            text = "Next: ${actionPreview(plan)}"
             textSize = 14f
             setTextColor(0xFF263744.toInt())
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setBackgroundColor(0xFFEAF7FD.toInt())
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = GradientDrawable().apply {
+                setColor(0xFFEAF7FD.toInt())
+                cornerRadius = dp(14).toFloat()
+            }
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; setPadding(0, dp(12), 0, 0) }
         buttons.addView(Button(this).apply {
             text = "Cancel"
-            setOnClickListener { pendingAction = null; removeConfirmation(); setState("Cancelled"); addActivity("You cancelled ${actionPreview(plan)}") }
+            setTextColor(0xFF263744.toInt())
+            background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0xFFE7E2D8.toInt()) }
+            setOnClickListener { pendingAction = null; PendingActionController.clear(); removeConfirmation(); setState("Cancelled"); addActivity("Cancelled ${actionPreview(plan)}") }
         })
         buttons.addView(Button(this).apply {
             text = "Yes, do it"
+            setTextColor(0xFFFFFFFF.toInt())
+            background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = dp(16).toFloat() }
             setOnClickListener {
-                val pending = pendingAction
-                pendingAction = null
+                val pending = PendingActionController.current() ?: pendingAction?.let { JSONObject(it.toString()) }
                 removeConfirmation()
                 if (pending == null || pending.optString("action") == "ask_confirmation") {
                     setState("Tell Ollie what to do")
                     return@setOnClickListener
                 }
-                val ok = OllieAccessibilityService.current()?.executeProposedAction(pending, userConfirmed = true) ?: false
-                if (ok) {
-                    addActivity("Confirmed ${actionPreview(pending)}")
-                    setState("Done")
-                    if (currentGoal.isNotBlank()) {
-                        val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow()
-                        val nextHistory = JSONArray(history.toString()).put(JSONObject().put("action", pending.optString("action")).put("target_text", pending.optString("target_text")).put("confirmed", true))
-                        if (snapshot != null) continuePlanAfterConfirmation(snapshot, nextHistory)
-                    }
-                } else {
-                    setState("Could not complete")
-                    addActivity("The confirmed step was no longer available")
-                }
+                executeConfirmedAction(pending, attempt = 0)
             }
         })
         panel.addView(buttons)
@@ -421,14 +461,37 @@ class FloatingMascotOverlayService : Service() {
         val service = OllieAccessibilityService.current() ?: return
         handler.postDelayed({
             val current = service.snapshotActiveWindow()
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle) { result ->
                 result.onSuccess { response ->
                     if (taskCancelled) return@onSuccess
-                    if (response.optBoolean("requires_confirmation") || response.optString("action") == "ask_confirmation") acceptPlan(response, nextHistory, 0, null)
+                    if (response.optBoolean("requires_confirmation")) acceptPlan(response, nextHistory, 0, null)
                     else BackendClient.synthesize(baseUrl, response.optString("spoken_reply"), currentLanguage) { speech -> acceptPlan(response, nextHistory, 0, speech.getOrNull()) }
                 }.onFailure { setState("Paused safely") }
             }
         }, 900)
+    }
+
+    private fun executeConfirmedAction(pending: JSONObject, attempt: Int) {
+        val service = OllieAccessibilityService.current()
+        val succeeded = service?.executeProposedAction(pending, userConfirmed = true) == true
+        if (succeeded) {
+            pendingAction = null
+            PendingActionController.clear()
+            addActivity("${actionPreview(pending)} completed")
+            setState("Done")
+            if (currentGoal.isNotBlank()) {
+                val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow()
+                val nextHistory = JSONArray(history.toString()).put(JSONObject().put("action", pending.optString("action")).put("target_text", pending.optString("target_text")).put("confirmed", true))
+                if (snapshot != null) continuePlanAfterConfirmation(snapshot, nextHistory)
+            }
+        } else if (attempt < 2) {
+            handler.postDelayed({ executeConfirmedAction(pending, attempt + 1) }, 250)
+        } else {
+            pendingAction = null
+            PendingActionController.clear()
+            setState("Could not complete")
+            addActivity("Could not find ${actionPreview(pending)} on the current screen")
+        }
     }
 
     private fun removeConfirmation() {
@@ -508,13 +571,52 @@ class FloatingMascotOverlayService : Service() {
         val input = plan.optString("input_text").takeUnless { it.isBlank() || it == "null" }
         return when {
             action == "type" && input != null -> "Type: “$input”${target?.let { " into $it" } ?: ""}"
-            action == "open app" -> "Open ${plan.optString("package_name")}"
+            action == "open app" -> "Open ${target ?: plan.optString("package_name").substringAfterLast('.') }"
+            action == "ask confirmation" -> plan.optString("spoken_reply", "Continue with the sensitive step?")
             target != null -> "${action.replaceFirstChar { it.titlecase(Locale.getDefault()) }} “$target”"
             else -> action.replaceFirstChar { it.titlecase(Locale.getDefault()) }
         }
     }
 
+    private fun actionActivity(plan: JSONObject): String {
+        val action = plan.optString("action")
+        val target = plan.optString("target_text").takeUnless { it.isBlank() || it == "null" }
+        return when (action) {
+            "open_app" -> "Opened ${target ?: appName(plan.optString("package_name"))}"
+            "tap" -> if (target.isNullOrBlank()) "Tapped a screen control" else "Tapped $target"
+            "type" -> if (target.isNullOrBlank()) "Entered text" else "Entered text in $target"
+            "scroll" -> "Scrolled ${plan.optString("direction", "down") }"
+            "done" -> doneActivity(currentGoal)
+            else -> actionPreview(plan)
+        }
+    }
+
+    private fun doneActivity(goal: String): String {
+        val apps = listOf("YouTube", "WhatsApp", "Instagram", "Settings", "Chrome", "Calculator", "Camera", "Phone")
+        val app = apps.firstOrNull { goal.contains(it, ignoreCase = true) }
+        return when {
+            goal.contains("screen", true) -> "Explained this screen"
+            app != null && goal.contains("photo", true) -> "Explained $app photo steps"
+            app != null -> "Explained $app steps"
+            else -> "Answered your question"
+        }
+    }
+
+    private fun appName(packageName: String): String {
+        val known = mapOf(
+            "com.google.android.youtube" to "YouTube",
+            "com.whatsapp" to "WhatsApp",
+            "com.instagram.android" to "Instagram",
+            "com.android.chrome" to "Chrome",
+            "com.android.settings" to "Settings",
+        )
+        return known[packageName] ?: runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault("the app")
+    }
+
     private fun addActivity(line: String) {
+        if (line.isBlank() || line.contains("ask confirmation", true)) return
         val prefs = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
         val current = prefs.getString("activity_log", "").orEmpty().lines().filter(String::isNotBlank).toMutableList()
         current.add(0, line.take(100))

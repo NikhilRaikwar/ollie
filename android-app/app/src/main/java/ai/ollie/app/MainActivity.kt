@@ -1,89 +1,435 @@
 package ai.ollie.app
 
-import android.app.Activity
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 
-class MainActivity : Activity() {
+private val Cream = Color(0xFFFDFBF7)
+private val Sky = Color(0xFF38BDF8)
+private val Ink = Color(0xFF263744)
+private val Muted = Color(0xFF6F7E85)
+private val Mint = Color(0xFFE8F7EE)
+private val SoftBlue = Color(0xFFEAF7FD)
+private val Lavender = Color(0xFFF1EDFB)
+private const val PREFS = "ollie_preferences"
+private const val KEY_BACKEND = "backend_url"
+private const val KEY_LANGUAGE = "language_code"
+private const val KEY_LANGUAGE_LABEL = "language_label"
+private const val KEY_ACTIVITY = "activity_log"
+
+class MainActivity : ComponentActivity() {
+    private var refreshOnResume: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(255, 249, 239)
-        window.navigationBarColor = android.graphics.Color.rgb(255, 249, 239)
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(36), dp(28), dp(24))
-            setBackgroundColor(android.graphics.Color.rgb(255, 249, 239))
+        window.statusBarColor = Cream.toArgb()
+        window.navigationBarColor = Cream.toArgb()
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Sky, background = Cream, surface = Color.White, onPrimary = Ink, onBackground = Ink, onSurface = Ink)) {
+                OllieApp(onRefresh = { refreshOnResume = it })
+            }
         }
-        val mascot = ImageView(this).apply {
-            setImageResource(R.drawable.ollie_plush)
-            contentDescription = "Ollie, your little phone helper"
-            layoutParams = LinearLayout.LayoutParams(dp(112), dp(112)).apply { bottomMargin = dp(16) }
-        }
-        val title = TextView(this).apply {
-            text = "Hi, I’m Ollie"
-            textSize = 28f
-            setTextColor(android.graphics.Color.rgb(39, 59, 72))
-        }
-        val intro = TextView(this).apply {
-            text = "A voice-first helper for the little things on your phone. You stay in charge of every action."
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(android.graphics.Color.rgb(89, 106, 116))
-            setPadding(0, dp(12), 0, dp(26))
-        }
-        val overlayButton = Button(this).apply {
-            text = "Turn on floating Ollie"
-            setOnClickListener { enableOverlay() }
-        }
-        val accessibilityButton = Button(this).apply {
-            text = "Set up screen access"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        val backendStatus = TextView(this).apply {
-            text = "Backend: ${BuildConfig.BACKEND_BASE_URL}"
-            textSize = 12f
-            setTextColor(android.graphics.Color.rgb(110, 124, 128))
-            setPadding(0, dp(24), 0, 0)
-        }
-        content.addView(mascot)
-        content.addView(title)
-        content.addView(intro, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(overlayButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(accessibilityButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(backendStatus)
-        setContentView(content)
     }
 
     override fun onResume() {
         super.onResume()
-        if (Settings.canDrawOverlays(this) && intent.getBooleanExtra(EXTRA_START_OVERLAY, false)) {
-            startService(Intent(this, FloatingMascotOverlayService::class.java))
-            intent.removeExtra(EXTRA_START_OVERLAY)
+        refreshOnResume?.invoke()
+    }
+}
+
+@Composable
+private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
+    val context = LocalContext.current
+    val activity = context as ComponentActivity
+    val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    var tab by remember { mutableStateOf(0) }
+    var baseUrl by remember { mutableStateOf(prefs.getString(KEY_BACKEND, BuildConfig.BACKEND_BASE_URL)?.trimEnd('/') ?: BuildConfig.BACKEND_BASE_URL) }
+    var language by remember { mutableStateOf(prefs.getString(KEY_LANGUAGE, "hi-IN") ?: "hi-IN") }
+    var languageLabel by remember { mutableStateOf(prefs.getString(KEY_LANGUAGE_LABEL, "Hinglish") ?: "Hinglish") }
+    var permissionsRevision by remember { mutableStateOf(0) }
+    var overlayRunning by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("Ollie is ready when you are.") }
+    val activityLog = remember { mutableStateListOf<String>().apply { addAll(prefs.getString(KEY_ACTIVITY, "")?.lines()?.filter(String::isNotBlank).orEmpty().take(5)) } }
+    val documentResult = remember { mutableStateOf<JSONObject?>(null) }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionsRevision++
+        if (granted) status = "Microphone ready. Wake Ollie when you want help."
+    }
+    val documentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) uploadDocument(context, baseUrl, language, uri, { busy = it }, { status = it }, { result ->
+            documentResult.value = result
+        })
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) {
+            val bytes = ByteArrayOutputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output); output.toByteArray() }
+            busy = true
+            BackendClient.document(baseUrl, "ollie-camera-scan.jpg", "image/jpeg", bytes, language) { result ->
+                busy = false
+                result.onSuccess { response -> documentResult.value = response; status = "Bill scanned and explained." }
+                    .onFailure { status = it.message ?: "The document could not be read." }
+            }
         }
     }
 
-    private fun enableOverlay() {
-        if (Settings.canDrawOverlays(this)) {
-            startService(Intent(this, FloatingMascotOverlayService::class.java))
+    fun refresh() {
+        permissionsRevision++
+        overlayRunning = FloatingMascotOverlayService.isRunning
+        activityLog.clear()
+        activityLog.addAll(prefs.getString(KEY_ACTIVITY, "")?.lines()?.filter(String::isNotBlank).orEmpty().take(5))
+    }
+    onRefresh(::refresh)
+
+    Scaffold(
+        containerColor = Cream,
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Description, null) }, label = { Text("Bills & forms") })
+            }
+        },
+    ) { inset ->
+        if (tab == 0) {
+            HomeScreen(
+                modifier = Modifier.padding(inset),
+                permissionsRevision = permissionsRevision,
+                language = language,
+                languageLabel = languageLabel,
+                onLanguage = { label, code ->
+                    languageLabel = label
+                    language = code
+                    prefs.edit().putString(KEY_LANGUAGE, code).putString(KEY_LANGUAGE_LABEL, label).apply()
+                },
+                baseUrl = baseUrl,
+                onBaseUrl = { baseUrl = it; prefs.edit().putString(KEY_BACKEND, it.trimEnd('/')).apply() },
+                overlayRunning = overlayRunning,
+                onWake = {
+                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    if (!hasMic) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    else if (!Settings.canDrawOverlays(context)) activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                    else {
+                        val intent = Intent(context, FloatingMascotOverlayService::class.java).setAction(FloatingMascotOverlayService.ACTION_START).putExtra(FloatingMascotOverlayService.EXTRA_LANGUAGE, language).putExtra(FloatingMascotOverlayService.EXTRA_BASE_URL, baseUrl)
+                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                        overlayRunning = true
+                    }
+                },
+                onSleep = { context.stopService(Intent(context, FloatingMascotOverlayService::class.java)); overlayRunning = false },
+                onMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
+                onOverlaySettings = { activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) },
+                onAccessibilitySettings = { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                onTestConnection = {
+                    busy = true
+                    BackendClient.health(baseUrl.trimEnd('/')) { health ->
+                        health.onSuccess { result ->
+                            if (result.optString("status") != "ok") {
+                                busy = false
+                                status = "Backend replied, but Ollie could not verify its health."
+                            } else BackendClient.synthesize(baseUrl.trimEnd('/'), "नमस्ते, मैं ओली हूँ।", language) { audio ->
+                                busy = false
+                                audio.onSuccess { playWav(context, it); status = "Sarvam is connected. Ollie just said hello." }
+                                    .onFailure { status = it.message ?: "Could not play the Bulbul greeting." }
+                            }
+                        }.onFailure { busy = false; status = it.message ?: "Backend connection failed." }
+                    }
+                },
+                busy = busy,
+                status = status,
+                activityLog = activityLog,
+            )
         } else {
-            intent.putExtra(EXTRA_START_OVERLAY, true)
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            BillsScreen(
+                modifier = Modifier.padding(inset),
+                language = language,
+                result = documentResult.value,
+                busy = busy,
+                status = status,
+                onCamera = { cameraLauncher.launch(null) },
+                onUpload = { documentLauncher.launch(arrayOf("application/pdf", "image/png", "image/jpeg")) },
+                onListen = { text ->
+                    busy = true
+                    BackendClient.synthesize(baseUrl.trimEnd('/'), text, language) { audio ->
+                        busy = false
+                        audio.onSuccess { playWav(context, it); status = "Playing Ollie’s summary." }
+                            .onFailure { status = it.message ?: "Could not synthesize the summary." }
+                    }
+                },
+            )
         }
     }
+}
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+@Composable
+private fun HomeScreen(
+    modifier: Modifier,
+    permissionsRevision: Int,
+    language: String,
+    languageLabel: String,
+    onLanguage: (String, String) -> Unit,
+    baseUrl: String,
+    onBaseUrl: (String) -> Unit,
+    overlayRunning: Boolean,
+    onWake: () -> Unit,
+    onSleep: () -> Unit,
+    onMic: () -> Unit,
+    onOverlaySettings: () -> Unit,
+    onAccessibilitySettings: () -> Unit,
+    onTestConnection: () -> Unit,
+    busy: Boolean,
+    status: String,
+    activityLog: List<String>,
+) {
+    val context = LocalContext.current
+    val micReady = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val overlayReady = Settings.canDrawOverlays(context)
+    val accessibilityReady = isAccessibilityEnabled(context)
+    @Suppress("UNUSED_VARIABLE") val refresh = permissionsRevision
 
-    companion object {
-        const val EXTRA_START_OVERLAY = "ai.ollie.app.START_OVERLAY"
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = CircleShape, color = SoftBlue, modifier = Modifier.size(56.dp)) {
+                androidx.compose.foundation.Image(painter = androidx.compose.ui.res.painterResource(R.drawable.ollie_plush), contentDescription = "Ollie mascot", modifier = Modifier.padding(6.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Ollie", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("Your little phone helper", color = Muted, fontSize = 14.sp)
+            }
+        }
+        Text("Your phone, at your pace.", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text("Speak one small goal. Ollie helps with the next step, and pauses when you need to decide.", color = Muted, fontSize = 15.sp)
+
+        Text("A few little switches", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        PermissionCard("Microphone", "Lets Ollie hear a short voice request.", micReady, "Allow microphone", onMic)
+        PermissionCard("Display over other apps", "Keeps the Ollie bubble close while you use your phone.", overlayReady, "Open overlay settings", onOverlaySettings)
+        PermissionCard("Accessibility service", "Reads visible controls only when you ask Ollie to help.", accessibilityReady, "Open accessibility settings", onAccessibilitySettings)
+
+        Text("Your language", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        val languages = listOf("Hinglish" to "hi-IN", "Hindi" to "hi-IN", "English" to "en-IN", "Tamil" to "ta-IN", "Telugu" to "te-IN", "Marathi" to "mr-IN", "Kannada" to "kn-IN", "Bengali" to "bn-IN")
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            languages.forEach { (label, code) ->
+                FilterChip(selected = languageLabel == label, onClick = { onLanguage(label, code) }, label = { Text(label) })
+            }
+        }
+
+        Text("Backend address", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(value = baseUrl, onValueChange = onBaseUrl, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Ollie backend URL") }, placeholder = { Text("http://10.0.2.2:8000") })
+        OutlinedButton(onClick = onTestConnection, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            if (busy) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp)); Text("Test Sarvam connection")
+        }
+        Text(status, color = Muted, fontSize = 13.sp)
+
+        Button(onClick = if (overlayRunning) onSleep else onWake, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(28.dp), colors = ButtonDefaults.buttonColors(containerColor = if (overlayRunning) Ink else Sky)) {
+            Icon(if (overlayRunning) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Mic, null)
+            Spacer(Modifier.width(8.dp)); Text(if (overlayRunning) "Sleep Ollie" else "Wake Ollie", fontWeight = FontWeight.Bold)
+        }
+
+        Text("Recent activity", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (activityLog.isEmpty()) Text("Your recent Ollie tasks will appear here.", color = Muted)
+                activityLog.take(5).forEach { Text("•  $it", color = Ink, fontSize = 14.sp) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PermissionCard(title: String, detail: String, ready: Boolean, action: String, onClick: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = if (ready) Mint else SoftBlue, shape = CircleShape, modifier = Modifier.size(40.dp)) {
+                BoxCenter { if (ready) Icon(Icons.Default.Check, null, tint = Color(0xFF25804A)) else Icon(Icons.Default.Settings, null, tint = Color(0xFF3284A8)) }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
+                Text(detail, color = Muted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.width(6.dp))
+            if (!ready) Text(action, color = Color(0xFF17658A), fontSize = 11.sp, modifier = Modifier.clickable(onClick = onClick).padding(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun BoxCenter(content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
+private fun BillsScreen(
+    modifier: Modifier,
+    language: String,
+    result: JSONObject?,
+    busy: Boolean,
+    status: String,
+    onCamera: () -> Unit,
+    onUpload: () -> Unit,
+    onListen: (String) -> Unit,
+) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Bills & forms", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text("A kind explanation for the paperwork you’ve been putting off.", color = Muted, fontSize = 15.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = Lavender), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Ollie sends this document to Sarvam Document AI to read and explain it.", color = Ink)
+                Button(onClick = onCamera, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) { Icon(Icons.Default.Mic, null); Spacer(Modifier.width(8.dp)); Text("Scan with camera") }
+                OutlinedButton(onClick = onUpload, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) { Icon(Icons.Default.UploadFile, null); Spacer(Modifier.width(8.dp)); Text("Upload bill / PDF / image") }
+            }
+        }
+        if (busy) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Ollie is reading…", color = Muted) }
+        if (result != null) {
+            val summary = result.optString("summary")
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Here’s the short version", color = Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(summary, color = Ink)
+                    result.optString("amount").takeIf { it.isNotBlank() && it != "null" }?.let { Text("Amount  ·  $it", color = Ink, fontWeight = FontWeight.SemiBold) }
+                    result.optString("due_date").takeIf { it.isNotBlank() && it != "null" }?.let { Text("Due date  ·  $it", color = Ink, fontWeight = FontWeight.SemiBold) }
+                    val points = result.optJSONArray("key_points") ?: JSONArray()
+                    for (index in 0 until points.length()) Text("•  ${points.optString(index)}", color = Muted)
+                    Text("A good next step", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text(result.optString("suggested_next_step"), color = Muted)
+                    Button(onClick = { onListen(result.optString("spoken_summary", summary)) }, shape = RoundedCornerShape(18.dp)) {
+                        Icon(Icons.Default.Mic, null); Spacer(Modifier.width(8.dp)); Text("Listen in my language")
+                    }
+                }
+            }
+        } else Text(status, color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+private fun uploadDocument(
+    context: Context,
+    baseUrl: String,
+    language: String,
+    uri: Uri,
+    onBusy: (Boolean) -> Unit,
+    onStatus: (String) -> Unit,
+    onResult: (JSONObject) -> Unit,
+) {
+    onBusy(true)
+    (context as ComponentActivity).lifecycleScope.launch {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                } ?: "ollie-document.pdf"
+                val mime = context.contentResolver.getType(uri) ?: if (name.endsWith(".pdf", true)) "application/pdf" else "image/jpeg"
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not read selected file")
+                Triple(name, mime, bytes)
+            }
+        }
+        loaded.onSuccess { (name, mime, bytes) ->
+            BackendClient.document(baseUrl.trimEnd('/'), name, mime, bytes, language) { response ->
+                onBusy(false)
+                response.onSuccess { onResult(it); onStatus("Bill or form explained in your language.") }
+                    .onFailure { onStatus(it.message ?: "The document could not be read.") }
+            }
+        }.onFailure { onBusy(false); onStatus(it.message ?: "Could not open that file.") }
+    }
+}
+
+private fun isAccessibilityEnabled(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    val component = "${context.packageName}/${OllieAccessibilityService::class.java.name}"
+    return enabled.split(':').any { it.equals(component, ignoreCase = true) }
+}
+
+private fun playWav(context: Context, bytes: ByteArray) {
+    runCatching {
+        val file = File(context.cacheDir, "ollie-reply.wav")
+        file.writeBytes(bytes)
+        val player = MediaPlayer()
+        player.setDataSource(file.absolutePath)
+        player.setOnCompletionListener { it.release(); file.delete() }
+        player.setOnErrorListener { mediaPlayer, _, _ -> mediaPlayer.release(); file.delete(); true }
+        player.prepareAsync()
+        player.setOnPreparedListener { it.start() }
     }
 }

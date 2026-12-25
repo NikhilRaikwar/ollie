@@ -1,0 +1,50 @@
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+
+# Local reference checkout and private project context
+/temp/
+PRD.md
+CODEX_PROMPT.md
+AGENTS.md
+SARVAM_DOCS.md
+.agents/
+.codex/
+/sarvam-output/
+/backend-proxy/.uv-cache/
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Generated audio and local API output
+*.wav
+*.mp3
+*.m4a
+sarvam-output/
+
+# IDE and OS files
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# Local tooling and generated build outputs
+/skills-lock.json
+/scripts/run-sarvam-mcp.ps1
+node_modules/
+dist/
+build/
+.output/
+.vinxi/
+.gradle/
+**/local.properties
+*.tsbuildinfo
+*.jks
+*.keystore
+keystore.properties

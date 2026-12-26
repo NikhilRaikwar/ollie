@@ -96,7 +96,7 @@ class OllieAccessibilityService : AccessibilityService() {
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, input) },
                 ) ?: false
                 if (changed && plan.optBoolean("submit_search") && android.os.Build.VERSION.SDK_INT >= 30) {
-                    field?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+                    field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 }
                 changed
             }

@@ -1,12 +1,15 @@
-export const demoLanguages = ["Hindi", "Tamil", "Marathi", "Hinglish"] as const;
+import { regionalDemo } from "./regional-demo";
+
+export const demoLanguages = ["Hinglish", "Hindi", "English", "Tamil", "Telugu", "Marathi", "Bengali", "Gujarati", "Kannada", "Malayalam", "Punjabi"] as const;
 export type DemoLanguage = typeof demoLanguages[number];
+type BaseLanguage = "Hindi" | "Tamil" | "Marathi" | "Hinglish";
 export const demoFlows = ["Find a file", "Search YouTube", "Scan & Explain", "Confirm a payment"] as const;
 export type DemoFlow = typeof demoFlows[number];
 
 type Example = { request: string; steps: string[]; confirmation?: string };
 
 // Each example is a preview. No device actions or payments are performed.
-export const examples: Record<DemoFlow, Record<DemoLanguage, Example>> = {
+const baseExamples: Record<DemoFlow, Record<BaseLanguage, Example>> = {
   "Find a file": {
     Hindi: { request: "मेरे फ़ोन में आधार कार्ड ढूँढो।", steps: ["Files खोलता हूँ।", "खोज में ‘Aadhaar’ लिखता हूँ।", "मिलती हुई फ़ाइलें दिखा रहा हूँ।"] },
     Tamil: { request: "என் போனில் ஆதார் கார்டைக் கண்டுபிடி.", steps: ["Files செயலியைத் திறக்கிறேன்.", "தேடலில் ‘Aadhaar’ என எழுதுகிறேன்.", "பொருந்தும் கோப்புகளைக் காட்டுகிறேன்."] },
@@ -32,3 +35,11 @@ export const examples: Record<DemoFlow, Record<DemoLanguage, Example>> = {
     Hinglish: { request: "Ye payment complete karo.", steps: ["Payment details dikha raha hoon."], confirmation: "₹500 pay karne se pehle aapki confirmation chahiye. Aage badhein?" },
   },
 };
+
+export const examples = Object.fromEntries(demoFlows.map((flow, index) => {
+  const regional = Object.fromEntries(Object.entries(regionalDemo).map(([language, copy]) => {
+    const steps = [copy.file, copy.youtube, copy.scan, [copy.payment[0]]][index];
+    return [language, { request: copy.requests[index], steps, ...(index === 3 ? { confirmation: copy.payment[1] } : {}) }];
+  }));
+  return [flow, { ...baseExamples[flow], ...regional }];
+})) as Record<DemoFlow, Record<DemoLanguage, Example>>;

@@ -37,6 +37,17 @@ class OllieAccessibilityService : AccessibilityService() {
             .put("nodes", nodes)
     }
 
+    fun boundsForProposedAction(plan: JSONObject): Rect? {
+        val root = rootInActiveWindow ?: return null
+        val target = findTarget(root,
+            plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" },
+            plan.optString("target_text").takeUnless { it.isBlank() || it == "null" },
+            plan.optJSONArray("target_bounds")) ?: return null
+        val bounds = Rect()
+        target.getBoundsInScreen(bounds)
+        return bounds.takeUnless { it.isEmpty }
+    }
+
     /** Executes a backend proposal only when its confirmation flag has been cleared by an explicit user choice. */
     fun executeProposedAction(plan: JSONObject, userConfirmed: Boolean): Boolean {
         val action = plan.optString("action")

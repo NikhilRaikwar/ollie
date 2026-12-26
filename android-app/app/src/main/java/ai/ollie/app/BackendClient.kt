@@ -59,6 +59,7 @@ object BackendClient {
         currentPackage: String?,
         uiNodes: JSONArray,
         stepHistory: JSONArray,
+        lastSpoken: String = "",
         onRetry: () -> Unit = {},
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback, onRetry) {
@@ -69,6 +70,7 @@ object BackendClient {
                 "current_package" to currentPackage.orEmpty(),
                 "ui_nodes" to uiNodes.toString(),
                 "step_history" to stepHistory.toString(),
+                "last_spoken" to lastSpoken,
             ),
             fileName = "ollie-command.m4a",
             mimeType = "audio/mp4",

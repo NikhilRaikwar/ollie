@@ -41,7 +41,7 @@ function Index() {
           <InstallGuide/>
         </div>
         <CloudDecoration/>
-        <div className="landscape"><img src="/assets/ollie-meadow.png" width={2160} height={720} alt="Ollie friends in a flower-filled meadow" fetchPriority="high"/></div>
+        <div className="landscape"><img src="/assets/ollie-meadow-banner.webp" width={2160} height={720} alt="Ollie friends in a flower-filled meadow" fetchPriority="high"/></div>
       </section>
       <section className="how-section content-width" id="how-it-works">
         <h2>How it works</h2><p className="section-note">A little help in three simple steps.</p>

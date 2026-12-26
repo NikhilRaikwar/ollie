@@ -15,7 +15,7 @@ class AnimatedOllieView(context: Context) : ImageView(context) {
         set(value) { field = value; invalidate() }
 
     init {
-        setImageResource(R.drawable.ollie_plush)
+        setImageResource(R.drawable.ollie_plushie)
         contentDescription = "Ollie"
     }
 

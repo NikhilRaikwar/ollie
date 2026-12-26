@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import content from "../../content/site-content.json";
 
-export const plushUrl = "/assets/ollie-plush.png";
+export const plushUrl = "/assets/ollie-plush-small.webp";
 export const releaseUrl = "https://github.com/NikhilRaikwar/ollie/releases/latest";
 export const policies = [
   ["/privacy", "Privacy policy"],

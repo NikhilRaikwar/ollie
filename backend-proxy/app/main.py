@@ -29,6 +29,7 @@ LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
 TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash")
 TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh_enhi_ads") or "shubh_enhi_ads"
 TTS_LANGUAGES = {"bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"}
+REGISTER_NAMES = {"casual_hinglish", "warm_hindi", "polite_regional", "english_indian"}
 DEFAULT_LANGUAGE = os.getenv("OLLIE_DEFAULT_LANGUAGE", "hi-IN")
 API_BASE_URL = os.getenv("SARVAM_API_BASE_URL", "https://api.sarvam.ai")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -88,6 +89,7 @@ class PlanRequest(BaseModel):
 
 class PlannedAction(BaseModel):
     action: NextAction
+    is_terminal: bool = False
     target_node_id: str | None = None
     target_text: str | None = None
     target_bounds: list[int] | None = None
@@ -111,6 +113,52 @@ class TTSRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2500)
     language_code: str = Field(default=DEFAULT_LANGUAGE, max_length=16)
     speaker: str | None = None
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    language_code: str
+
+
+def detect_register(text: str, detected: str | None = None) -> tuple[str, str]:
+    scripts = (
+        (r"[\u0b80-\u0bff]", "ta-IN"), (r"[\u0c00-\u0c7f]", "te-IN"),
+        (r"[\u0980-\u09ff]", "bn-IN"), (r"[\u0a80-\u0aff]", "gu-IN"),
+        (r"[\u0c80-\u0cff]", "kn-IN"), (r"[\u0d00-\u0d7f]", "ml-IN"),
+        (r"[\u0a00-\u0a7f]", "pa-IN"), (r"[\u0b00-\u0b7f]", "od-IN"),
+    )
+    code = next((lang for pattern, lang in scripts if re.search(pattern, text)), None)
+    mixed = bool(re.search(r"\b(?:bhai|yaar|kholo|khol|kar|karo|karna|dikhao|pe|par|mein|mujhe|chala|dhundho)\b", text, re.I))
+    if code is None:
+        code = "hi-IN" if mixed else detected if detected in TTS_LANGUAGES else "en-IN"
+    if code == "hi-IN" and mixed:
+        return code, "casual_hinglish"
+    if code == "hi-IN":
+        return code, "warm_hindi"
+    return code, "english_indian" if code == "en-IN" else "polite_regional"
+
+
+def translate_english(client: SarvamAI, text: str, language_code: str) -> str:
+    if language_code not in TTS_LANGUAGES:
+        raise ValueError("Unsupported language")
+    if language_code == "en-IN":
+        return text
+    response = client.text.translate(input=text[:1000], source_language_code="en-IN",
+                                     target_language_code=language_code, model="mayura:v1", mode="formal")
+    return str(response.translated_text)
+
+
+def finalize_plan(plan: PlannedAction, request: PlanRequest) -> PlannedAction:
+    action = plan.action
+    goal = request.goal
+    follow_up = bool(re.search(r"\b(?:then|after|and|aur|phir|jaakar|jaake|search|find|play|type)\b|और|फिर|ढूंढ|चलाओ", goal, re.I))
+    if action == NextAction.OPEN_APP:
+        plan.is_terminal = bool(_explicit_app_name(goal) and not follow_up)
+    elif action in {NextAction.OPEN_URL, NextAction.WEB_SEARCH, NextAction.SEARCH_YOUTUBE}:
+        plan.is_terminal = not follow_up or action == NextAction.SEARCH_YOUTUBE or action == NextAction.WEB_SEARCH
+    else:
+        plan.is_terminal = action in {NextAction.DONE, NextAction.ASK_CONFIRMATION}
+    return plan
 
 
 class DocumentResponse(BaseModel):
@@ -160,6 +208,7 @@ PLAN_JSON_SCHEMA = {
     "additionalProperties": False,
     "properties": {
         "action": {"type": "string", "enum": [item.value for item in NextAction]},
+        "is_terminal": {"type": "boolean"},
         "target_node_id": {"type": ["string", "null"]},
         "target_text": {"type": ["string", "null"]},
         "target_bounds": {"type": ["array", "null"], "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
@@ -175,7 +224,7 @@ PLAN_JSON_SCHEMA = {
         "reasoning_short": {"type": "string"},
     },
     "required": [
-        "action", "target_node_id", "target_text", "target_bounds", "input_text", "direction",
+        "action", "is_terminal", "target_node_id", "target_text", "target_bounds", "input_text", "direction",
         "package_name", "url", "query", "auto_play_first", "submit_search", "requires_confirmation", "spoken_reply", "reasoning_short",
     ],
 }
@@ -220,7 +269,7 @@ def _question_answer_fallback(language_code: str, language_style: str) -> str:
         "ta-IN": "நேரடியாக படிகளைச் சொல்கிறேன். தொடர்புடைய செயலியைத் திறந்து திரையில் உள்ள வழிமுறைகளைப் பின்பற்றுங்கள். அனுப்புதல், பணம் செலுத்துதல் அல்லது நீக்குவதற்கு முன் நான் நிறுத்துவேன்.",
         "te-IN": "నేను నేరుగా దశలు చెబుతాను. సంబంధిత యాప్ తెరిచి స్క్రీన్‌పై సూచనలు అనుసరించండి. పంపడం, చెల్లించడం లేదా తొలగించే ముందు నేను ఆగుతాను.",
     }
-    if language_code == "hi-IN" and language_style == "code_mixed":
+    if language_code == "hi-IN" and language_style in {"code_mixed", "casual_hinglish"}:
         return "Main seedhe steps bataata hoon. Relevant app kholiye aur screen par diye prompts follow kijiye. Message send, payment, ya delete karne se pehle main rukunga."
     return answers.get(language_code, answers["en-IN"])
 
@@ -255,11 +304,11 @@ def _explicit_app_name(goal: str) -> str | None:
         return name or None
 
     known_apps = (
-        "YouTube", "WhatsApp", "Instagram", "Settings", "Chrome", "Calculator", "Camera", "Phone",
+        "YouTube", "WhatsApp", "Instagram", "Gmail", "Settings", "Chrome", "Calculator", "Camera", "Phone",
         "Messages", "DigiLocker", "Gallery", "Photos", "Files", "My Files", "Google Files", "Vivo File Manager",
     )
     lower_goal = goal.lower()
-    launch_word = re.search(r"(?:khol do|kholo|kholna|chalao|खोल दो|खोलो|खोल|திற|తెరువు|ತೆರೆ|کھولو)\s*[.!?]*\s*$", lower_goal)
+    launch_word = re.search(r"(?:khol de|khol do|kholo|kholna|chalao|खोल दो|खोलो|खोल|திற|తెరువు|ತೆರೆ|کھولو|খোলো|খুলুন|ખોલો|തുറക്കൂ|ਖੋਲ੍ਹੋ|उघडा|उघड)\s*[.!?]*\s*$", lower_goal)
     if not launch_word:
         return None
     for app_name in known_apps:
@@ -356,8 +405,8 @@ def _deterministic_safe_action(
             "ta-IN": ("{} திறக்கிறேன்.", "YouTube இல் {} தேடுகிறேன்.", "இணையத்தில் {} தேடுகிறேன்."),
             "te-IN": ("{} తెరుస్తున్నాను.", "YouTube లో {} వెతుకుతున్నాను.", "వెబ్‌లో {} వెతుకుతున్నాను."),
         }
-        if language_code == "hi-IN" and language_style == "code_mixed":
-            return {"open": "{} khol raha hoon.", "youtube": "YouTube par {} search kar raha hoon.", "web": "Web par {} search kar raha hoon."}[kind].format(value)
+        if language_code == "hi-IN" and language_style in {"code_mixed", "casual_hinglish"}:
+            return {"open": "{} khol raha hoon!", "youtube": "YouTube pe {} search kar raha hoon!", "web": "Web par {} search kar raha hoon!"}[kind].format(value)
         return phrases.get(language_code, phrases["en-IN"])[{"open": 0, "youtube": 1, "web": 2}[kind]].format(value)
 
     url_request = _explicit_url(goal)
@@ -395,8 +444,8 @@ def _deterministic_safe_action(
 
 
 def _app_open_reply(app_name: str, language_code: str, language_style: str) -> str:
-    if language_code == "hi-IN" and language_style == "code_mixed":
-        return f"{app_name} khol raha hoon."
+    if language_code == "hi-IN" and language_style in {"code_mixed", "casual_hinglish"}:
+        return f"{app_name} khol raha hoon!"
     suffixes = {
         "en-IN": "Opening {app}.",
         "hi-IN": "{app} खोल रहा हूँ।",
@@ -639,7 +688,7 @@ def _synthesize(client: SarvamAI, text: str, language_code: str, speaker: str | 
         raise HTTPException(status_code=502, detail="Bulbul returned invalid WAV audio.") from None
 
 
-def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
+def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
     nodes_json = json.dumps(request.ui_nodes, ensure_ascii=False, separators=(",", ":"))
     history_json = json.dumps(request.step_history[-6:], ensure_ascii=False, separators=(",", ":"))
     if len(nodes_json) > 150_000 or len(history_json) > 24_000:
@@ -659,7 +708,11 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "Never return scroll twice in a row; after one scroll, tap a visible control, type, or explain the next step. "
         "If an element is not visible or the app blocks accessibility (for example a locked folder or PIN screen), return done with clear step-by-step guidance in the user’s exact language. "
         "Use the exact detected language code and requested style for spoken_reply. "
-        "Keep reasoning_short brief. A normal next UI operation should be one action. "
+        "Set is_terminal only when the action completes the entire user goal. Opening an app is terminal only for a simple launch. "
+        "Match language_code and language_style to the user's own speech. Use one natural spoken sentence, at most 16 words. "
+        "For casual_hinglish use everyday Roman Hindi such as 'Gmail khol raha hoon!', never formal instructions. "
+        "For warm_hindi use warm spoken Hindi, for polite_regional use the specified regional language, "
+        "and for english_indian use natural Indian English. Keep reasoning_short brief. A normal next UI operation should be one action. "
         "For a sensitive operation that has a clear visible control, return that exact action with requires_confirmation=true."
     )
     user = json.dumps(
@@ -693,7 +746,11 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
     )
 
 
-app = FastAPI(title="Ollie Backend Proxy", version="0.2.0")
+def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
+    return finalize_plan(_plan_impl(client, request), request)
+
+
+app = FastAPI(title="Ollie Backend Proxy", version="1.0.0")
 configured_origins = [
     item.strip()
     for item in os.getenv("ALLOWED_ORIGINS", "https://ollie.nikhilraikwar.me,http://localhost:5173,http://127.0.0.1:5173").split(",")
@@ -753,6 +810,19 @@ def plan_next_action(request: PlanRequest) -> PlanResponse:
     except Exception:
         raise HTTPException(status_code=502, detail="Sarvam 105B planning failed. Check the model, key, and credits.") from None
     return PlanResponse(model=LLM_MODEL, **plan.model_dump())
+
+
+@app.post("/api/translate")
+def translate_text(request: TranslateRequest) -> dict[str, str]:
+    if request.language_code not in TTS_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Choose a supported language.")
+    try:
+        return {"translated_text": translate_english(sarvam_client(), request.text, request.language_code),
+                "language_code": request.language_code, "model": "mayura:v1"}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Translation could not be completed.") from None
 
 
 @app.post("/api/tts")
@@ -838,6 +908,19 @@ def explain_document(
         summary = json.loads(_get_message_content(result))
         if summary.get("language_code") not in TTS_LANGUAGES:
             summary["language_code"] = language_code if language_code in TTS_LANGUAGES else "hi-IN"
+        # English documents can be rendered in the selected language with Mayura.
+        english_document = bool(re.search(r"[A-Za-z]{4,}", extracted)) and not bool(
+            re.search(r"[\u0900-\u0d7f]", extracted)
+        )
+        if english_document and language_code in TTS_LANGUAGES - {"en-IN"}:
+            for field in ("summary", "spoken_summary", "suggested_next_step"):
+                value = summary.get(field)
+                if isinstance(value, str) and value.isascii():
+                    summary[field] = translate_english(client, value, language_code)
+            summary["key_points"] = [
+                translate_english(client, point, language_code) if isinstance(point, str) and point.isascii() else point
+                for point in summary.get("key_points", [])
+            ]
         parsed = DocumentResponse.model_validate({"model": LLM_MODEL, "job_id": job_id, **summary})
     except HTTPException:
         raise
@@ -853,6 +936,7 @@ def voice_step(
     current_package: str | None = Form(default=None),
     language_code: str = Form(default="unknown"),
     step_history: str = Form(default="[]"),
+    last_spoken: str = Form(default=""),
 ) -> dict[str, Any]:
     allowed_extensions = {".wav", ".m4a", ".3gp", ".webm", ".ogg"}
     if Path(file.filename or "audio.wav").suffix.lower() not in allowed_extensions:
@@ -873,18 +957,16 @@ def voice_step(
             return {"transcript": "", "language_code": transcript.get("language_code"), "ignored": True, "plan": None, "audio_base64_wav": ""}
         detected_language = transcript.get("language_code") or (language_code if language_code != "unknown" else DEFAULT_LANGUAGE)
         text = transcript["transcript"]
-        has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
-        has_latin_words = bool(re.search(r"\b[A-Za-z]{2,}\b", text))
-        language_style = "code_mixed" if detected_language == "hi-IN" and has_latin_words else "natural"
-        if has_devanagari and has_latin_words:
-            language_style = "code_mixed"
+        detected_language, language_style = detect_register(text, detected_language)
+        show_me = bool(re.search(r"\bshow me\b|mujhe dikhao|dikhao kahan|मुझे दिखाओ|दिखाओ कहाँ", text, re.I))
         planned = _plan(client, PlanRequest(goal=text, language_code=detected_language, language_style=language_style, current_package=current_package, ui_nodes=nodes, step_history=history))
         spoken = planned.spoken_reply
-        spoken_audio = _synthesize(client, spoken, detected_language)
+        spoken_audio = _synthesize(client, spoken, detected_language) if spoken.strip() and spoken != last_spoken else b""
         return {
             "transcript": transcript["transcript"],
             "language_code": detected_language,
             "language_style": language_style,
+            "show_me": show_me,
             "plan": {"model": LLM_MODEL, **planned.model_dump()},
             "audio_base64_wav": base64.b64encode(spoken_audio).decode("ascii"),
         }

@@ -1,9 +1,12 @@
 import { examples, type DemoFlow, type DemoLanguage } from "./demo-examples";
+import { regionalDemo } from "./regional-demo";
 
-export const simulationCopy: Record<DemoLanguage, {
+type BaseLanguage = "Hindi" | "Tamil" | "Marathi" | "Hinglish";
+type Copy = {
   found: string; playing: string; summary: string; shield: string;
   cancelled: string; continued: string; listening: string; thinking: string;
-}> = {
+};
+const baseCopy: Record<BaseLanguage, Copy> = {
   Hindi: {
     found: "मिल गया! यह आपका आधार कार्ड है।",
     playing: "मिल गया, एपिसोड का प्रीव्यू चल रहा है।",
@@ -42,15 +45,34 @@ export const simulationCopy: Record<DemoLanguage, {
   },
 };
 
-export const simulationLabels: Record<DemoLanguage, {
+type Labels = {
   summary: string; amount: string; date: string; dateValue: string; status: string; due: string;
   payment: string; cancel: string; continue: string;
-}> = {
+};
+const baseLabels: Record<BaseLanguage, Labels> = {
   Hindi: { summary: "बिल का सार", amount: "कुल राशि", date: "अंतिम तारीख", dateValue: "18 जून", status: "स्थिति", due: "बकाया", payment: "भुगतान जाँच", cancel: "रद्द करें", continue: "आगे बढ़ें" },
   Tamil: { summary: "பில் சுருக்கம்", amount: "மொத்த தொகை", date: "கடைசி தேதி", dateValue: "ஜூன் 18", status: "நிலை", due: "நிலுவை", payment: "பணம் செலுத்தல் சரிபார்ப்பு", cancel: "ரத்து", continue: "தொடரவும்" },
   Marathi: { summary: "बिलाचा सारांश", amount: "एकूण रक्कम", date: "अंतिम तारीख", dateValue: "18 जून", status: "स्थिती", due: "बाकी", payment: "पेमेंट तपासणी", cancel: "रद्द करा", continue: "पुढे जा" },
   Hinglish: { summary: "Bill summary", amount: "Total amount", date: "Due date", dateValue: "18 June", status: "Status", due: "Due", payment: "Payment check", cancel: "Cancel", continue: "Continue" },
 };
+
+export const simulationCopy = {
+  ...baseCopy,
+  ...Object.fromEntries(Object.entries(regionalDemo).map(([language, copy]) => [language, {
+    found: copy.status[0], playing: copy.status[1], summary: copy.status[2], shield: copy.status[3],
+    cancelled: copy.status[4], continued: copy.status[5], listening: copy.status[6], thinking: copy.scan[0],
+  }])),
+} as Record<DemoLanguage, Copy>;
+
+export const simulationLabels = {
+  ...baseLabels,
+  ...Object.fromEntries(Object.entries(regionalDemo).map(([language, copy]) => [language, {
+    summary: copy.labels[0], amount: copy.labels[1], date: copy.labels[2], dateValue: copy.labels[3],
+    status: copy.labels[4], due: copy.labels[5], payment: copy.labels[6],
+    cancel: language === "English" ? "Cancel" : copy.status[4],
+    continue: language === "English" ? "Continue" : copy.payment[1],
+  }])),
+} as Record<DemoLanguage, Labels>;
 
 export function requestFor(flow: DemoFlow, language: DemoLanguage) {
   return examples[flow][language].request;

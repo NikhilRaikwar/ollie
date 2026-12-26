@@ -104,12 +104,14 @@ private val CardBorder = Color(0xFFE7E2D8)
 private const val PREFS = "ollie_preferences"
 private const val KEY_ACTIVITY = "activity_log"
 private const val KEY_SCAN_LANGUAGE = "scan_language"
+private const val KEY_SHOW_ME = "show_me"
 private const val GITHUB_URL = "https://github.com/NikhilRaikwar/ollie"
 
 private data class ActivityEntry(val title: String, val subtitle: String, val timestamp: Long)
 
 private enum class LegalPage(val title: String) {
     PRIVACY("Privacy policy"), TERMS("Terms and conditions"), DATA("Data safety and permissions"),
+    ACCESSIBILITY("Accessibility disclosure"),
 }
 
 class MainActivity : ComponentActivity() {
@@ -150,12 +152,14 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
     var scanFocus by remember { mutableStateOf("simple") }
     var permissionsRevision by remember { mutableStateOf(0) }
     var overlayRunning by remember { mutableStateOf(FloatingMascotOverlayService.isRunning) }
+    var showMe by remember { mutableStateOf(prefs.getBoolean(KEY_SHOW_ME, false)) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Ollie is ready when you are.") }
     val activityLog = remember { mutableStateListOf<ActivityEntry>().apply { addAll(readActivity(prefs)) } }
     var documentResult by remember { mutableStateOf<JSONObject?>(null) }
 
     fun refresh() {
+        showMe = prefs.getBoolean(KEY_SHOW_ME, false)
         permissionsRevision++
         overlayRunning = FloatingMascotOverlayService.isRunning
         activityLog.clear()
@@ -219,6 +223,8 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                 overlayRunning = overlayRunning,
                 status = status,
                 activityLog = activityLog,
+                showMe = showMe,
+                onShowMe = { value -> showMe = value; prefs.edit().putBoolean(KEY_SHOW_ME, value).apply() },
                 onOpenSettings = { settingsOpen = true },
                 onWake = {
                     val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -291,6 +297,8 @@ private fun HomeScreen(
     overlayRunning: Boolean,
     status: String,
     activityLog: List<ActivityEntry>,
+    showMe: Boolean,
+    onShowMe: (Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     onWake: () -> Unit,
     onSleep: () -> Unit,
@@ -340,6 +348,13 @@ private fun HomeScreen(
                 if (status != "Ollie is ready when you are.") Text(status, color = Muted, fontSize = 13.sp)
             }
         }
+
+        Text("Helping mode", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !showMe, onClick = { onShowMe(false) }, label = { Text("Do It For Me") })
+            FilterChip(selected = showMe, onClick = { onShowMe(true) }, label = { Text("Show Me") })
+        }
+        Text(if (showMe) "Ollie highlights the control for you to tap." else "Ollie performs the requested steps.", color = Muted, fontSize = 13.sp)
 
         if (micReady && overlayReady && accessibilityReady) {
             Surface(color = Mint, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -409,7 +424,7 @@ private fun SettingsScreen(
     val overlayReady = Settings.canDrawOverlays(context)
     val accessibilityReady = isAccessibilityEnabled(context)
     @Suppress("UNUSED_VARIABLE") val refresh = permissionsRevision
-    val languages = listOf("Automatic" to "auto", "Hindi" to "hi-IN", "English" to "en-IN", "Tamil" to "ta-IN", "Telugu" to "te-IN", "Marathi" to "mr-IN", "Kannada" to "kn-IN", "Bengali" to "bn-IN", "Gujarati" to "gu-IN")
+    val languages = listOf("Automatic" to "auto", "Hindi" to "hi-IN", "English" to "en-IN", "Tamil" to "ta-IN", "Telugu" to "te-IN", "Marathi" to "mr-IN", "Kannada" to "kn-IN", "Bengali" to "bn-IN", "Gujarati" to "gu-IN", "Malayalam" to "ml-IN", "Punjabi" to "pa-IN")
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -431,11 +446,12 @@ private fun SettingsScreen(
             PolicyButton("Privacy policy", onClick = { onOpenLegal(LegalPage.PRIVACY) })
             PolicyButton("Terms and conditions", onClick = { onOpenLegal(LegalPage.TERMS) })
             PolicyButton("Data safety & permissions", onClick = { onOpenLegal(LegalPage.DATA) })
+            PolicyButton("Accessibility disclosure", onClick = { onOpenLegal(LegalPage.ACCESSIBILITY) })
         }
         SettingsCard("Activity history", "Recent activity is stored on this device.") {
             OutlinedButton(onClick = onClearHistory, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Clear activity history") }
         }
-        SettingsCard("About Ollie", "Version 0.2.0 · Open source under the MIT license") {
+        SettingsCard("About Ollie", "Version 1.0.0 · Open source under the MIT license") {
             PolicyButton("Ollie on GitHub", onClick = onOpenGithub)
             PolicyButton("MIT license", onClick = { onOpenLegal(LegalPage.TERMS) })
         }
@@ -475,6 +491,7 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
         LegalPage.PRIVACY -> privacyPolicy
         LegalPage.TERMS -> termsPolicy
         LegalPage.DATA -> dataPolicy
+        LegalPage.ACCESSIBILITY -> accessibilityDisclosure
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -517,6 +534,12 @@ private const val termsPolicy = """Ollie is open-source software released under 
 Ollie can read visible controls and perform steps after you ask it to help. Review the screen and the confirmation prompt before sending messages or posts, making payments, submitting forms, entering verification codes, or deleting data. You remain responsible for actions you approve.
 
 Ollie is a general phone helper and does not provide legal, medical, or financial advice. Check important dates, amounts, instructions, and decisions with the original source or a qualified person. Use the app lawfully and only on devices and accounts you are allowed to access."""
+
+private const val accessibilityDisclosure = """Ollie uses Android Accessibility to read the visible controls on your screen and carry out the steps you request. In Show Me mode it highlights the control so you can tap it yourself.
+
+When you request help, a compact snapshot of visible controls may be sent to the Ollie backend and processed by Sarvam to identify the next step. Ollie does not run a background screen-monitoring loop.
+
+You can turn off Ollie screen helper at any time in Android Settings > Accessibility. Voice recording starts when you tap Ollie and stops when you send or cancel the request."""
 
 private const val dataPolicy = """Permission                         Why Ollie asks
 RECORD_AUDIO                       Captures a short voice request only after you tap the floating Ollie bubble.

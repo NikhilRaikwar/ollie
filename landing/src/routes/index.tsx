@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, type CSSProperties } from "react";
-import { ArrowRight, ArrowDown, Mic, Smartphone, ScanLine, AlarmClock, ShieldCheck, Compass, Check, Sparkles, Volume2, FileSearch, Play, RotateCcw, MessageCircle } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, ArrowDown, Mic, Smartphone, ScanLine, AlarmClock, ShieldCheck, Compass, Sparkles, Volume2, MessageCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { DownloadLink, InstallGuide, SiteFooter, SiteHeader, plushUrl } from "@/components/site-chrome";
-import { demoFlows, demoLanguages, examples, type DemoFlow, type DemoLanguage } from "@/lib/demo-examples";
+import { PhoneDemo } from "@/components/phone-simulation";
 import content from "../../content/site-content.json";
 import { homeGraph, homeTitle, homeDescription, safeJson } from "@/lib/seo-data.mjs";
 import { siteSeo } from "@/lib/site-seo";
@@ -27,59 +27,6 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-function Mascot() {
-  const [happy, setHappy] = useState(false);
-  const [tilt, setTilt] = useState(0);
-  return <button className={"mascot " + (happy ? "happy" : "")} aria-label="Boop Ollie" onClick={() => setHappy(!happy)}
-    onPointerMove={(e) => { const box = e.currentTarget.getBoundingClientRect(); setTilt(((e.clientX - box.left) / box.width - .5) * 14); }}
-    onPointerLeave={() => setTilt(0)} style={{ "--tilt": tilt + "deg" } as CSSProperties}>
-    <span className="mascot-body"><img src={plushUrl} width={816} height={892} alt="Ollie, a fuzzy sky-blue plush friend"/></span>
-    <span className="boop-message">{happy ? "Hello, friend! ♡" : "Boop me!"}</span>
-  </button>;
-}
-
-function PhoneDemo() {
-  const [language, setLanguage] = useState<DemoLanguage>("Hinglish");
-  const [flow, setFlow] = useState<DemoFlow>("Find a file");
-  const [step, setStep] = useState(-1);
-  const [choice, setChoice] = useState<"approved" | "cancelled" | null>(null);
-  const example = examples[flow][language];
-  const reset = () => { setStep(-1); setChoice(null); };
-  const complete = step >= example.steps.length;
-  return <section className="demo-section content-width" id="try-ollie" aria-labelledby="demo-title">
-    <h2 id="demo-title">Take Ollie for a spin</h2>
-    <p className="section-note">Pick a language and a task to see how a request could unfold.</p>
-    <div className="demo-stage">
-      <div className="demo-controls">
-        <div className="control-label">1 · Choose a language</div>
-        <div className="demo-options" role="group" aria-label="Demo language">{demoLanguages.map((item) =>
-          <button key={item} aria-pressed={language === item} onClick={() => { setLanguage(item); reset(); }}><Volume2 size={15}/>{item}</button>)}</div>
-        <div className="control-label">2 · Choose a task</div>
-        <div className="demo-options flow-options" role="group" aria-label="Demo task">{demoFlows.map((item) =>
-          <button key={item} aria-pressed={flow === item} onClick={() => { setFlow(item); reset(); }}>{item}</button>)}</div>
-        <p className="demo-hint">This is an interactive preview. It does not access your phone or perform actions.</p>
-      </div>
-      <div className="phone-frame" aria-label="Ollie phone preview">
-        <div className="phone-camera"/>
-        <div className="phone-content">
-          <div className="demo-mascot"><img src={plushUrl} alt=""/></div>
-          <div className="voice-request"><Mic size={15}/><span lang={language === "Tamil" ? "ta" : language === "Marathi" ? "mr" : language === "Hindi" ? "hi" : undefined}>{example.request}</span></div>
-          <div className="confirmation" aria-live="polite">
-            {step < 0 ? <><p>Ready to preview?</p><button className="demo-primary" onClick={() => setStep(0)}><Play size={14}/> Start preview</button></> :
-              choice ? <><p>{choice === "approved" ? "Confirmed in the demo. No payment was made." : "Cancelled. No payment was made."}</p><button className="demo-primary" onClick={reset}><RotateCcw size={14}/> Replay</button></> :
-              complete ? <><p>Preview complete.</p><button className="demo-primary" onClick={reset}><RotateCcw size={14}/> Replay</button></> :
-              <><p>{example.steps[step]}</p>
-                {example.confirmation && step === example.steps.length - 1 ?
-                  <><p className="confirm-question">{example.confirmation}</p><div className="confirmation-actions"><button onClick={() => setChoice("approved")}><Check size={14}/> Confirm</button><button onClick={() => setChoice("cancelled")}>Cancel</button></div></> :
-                  <button className="demo-primary" onClick={() => setStep(step + 1)}>Next step <ArrowRight size={14}/></button>}
-              </>}
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>;
-}
-
 function Index() {
   const [detail, setDetail] = useState<number | null>(null);
   return <div className="ollie-page">
@@ -92,10 +39,6 @@ function Index() {
           <p>Speak naturally. Let Ollie help with everyday phone tasks<br className="desktop-break"/> in your language, powered by Sarvam AI.</p>
           <div className="hero-actions"><DownloadLink/><a className="demo-link" href="#try-ollie">Try the demo <ArrowDown size={17}/></a></div>
           <InstallGuide/>
-        </div>
-        <div className="hero-mascots">
-          <div className="hero-mascot hero-mascot-left"><Mascot/></div>
-          <div className="hero-mascot hero-mascot-right"><Mascot/></div>
         </div>
         <CloudDecoration/>
         <div className="landscape"><img src="/assets/ollie-meadow.png" width={2160} height={720} alt="Ollie friends in a flower-filled meadow" fetchPriority="high"/></div>
@@ -142,8 +85,12 @@ function Index() {
 }
 
 function CloudDecoration() {
-  return <svg className="cloud cloud-one" viewBox="0 0 130 65" fill="none" aria-hidden="true">
-    <path d="M8 50C0 36 16 26 28 30C25 9 49 4 61 20C74-3 105 5 105 31C124 23 136 48 119 52Z"/>
-    <path d="M20 54h87M34 60h49"/>
-  </svg>;
+  return <div className="hero-clouds" aria-hidden="true">
+    {(["left", "right"] as const).map((side) => <svg key={side} className={"cloud hero-cloud hero-cloud-" + side} viewBox="0 0 130 65">
+      <g transform={side === "left" ? "translate(130 0) scale(-1 1)" : undefined}>
+        <path d="M8 50C0 36 16 26 28 30C25 9 49 4 61 20C74-3 105 5 105 31C124 23 136 48 119 52Z"/>
+        <path d="M20 54h87M34 60h49"/>
+      </g>
+    </svg>)}
+  </div>;
 }

@@ -30,7 +30,8 @@ if (process.env.SEO_TEST_URL) {
     const html = await response.text();
     if (path === "/") {
       checkHome(html, "SSR");
-      assert.match(html, /class="phone-frame"/, "SSR missing interactive demo");
+      assert.match(html, /class="sim-phone sim-phase-home"/, "SSR missing Android preview");
+      assert.match(html, /Start preview/, "SSR missing preview controls");
       assert.match(html, /class="site-header"/, "SSR missing site navigation");
       assert.match(html, /How to install APK on Android/, "SSR missing install guide");
       assert.ok(html.indexOf('application/ld+json') < html.indexOf("</head>"), "JSON-LD must be in head");

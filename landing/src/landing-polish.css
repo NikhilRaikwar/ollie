@@ -4,8 +4,10 @@
 .nav-download { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 12px 19px; border-radius: 30px; background: var(--ink); color: var(--paper); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .nav-download:hover { transform: translateY(-2px); }
 .hero { padding-top: 32px; }
-.hero-mascot { position: absolute; width: clamp(100px, 15vw, 195px); right: 6%; top: 85px; z-index: 3; transform: rotate(8deg); }
-.hero-mascot .boop-message { bottom: 95%; }
+.hero-clouds { pointer-events: none; }
+.hero-cloud { top: 150px; width: clamp(90px, 12vw, 165px); z-index: 1; }
+.hero-cloud-left { left: 8%; animation-delay: -4s; }
+.hero-cloud-right { right: 8%; animation-delay: -2s; }
 .hero-copy .install-guide { margin-top: 12px; }
 .install-guide { max-width: 470px; margin: 14px auto 0; color: var(--pencil); font-size: 12px; text-align: left; }
 .install-guide summary { width: fit-content; margin: auto; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -57,16 +59,19 @@
 .policy-page h2 { text-align: left; font-size: 23px; letter-spacing: -.5px; }
 .policy-page article p { color: var(--pencil); font-size: 15px; line-height: 1.7; margin: 6px 0 0; }
 @keyframes logo-breathe { 0%, 100% { transform: translateY(0) rotate(-5deg) scale(1); } 50% { transform: translateY(-3px) rotate(4deg) scale(1.025, .98); } }
-@media (min-width: 1100px) { .hero-mascot { right: 8%; } }
-@media (max-width: 950px) { .hero-mascot { right: 2%; width: 90px; top: 70px; } }
+@media (min-width: 701px) and (max-width: 950px) {
+  .hero-cloud { width: 80px; top: 145px; }
+  .hero-cloud-left { left: 2%; }
+  .hero-cloud-right { right: 2%; }
+}
 @media (max-width: 700px) {
   .site-header { height: auto; min-height: 78px; padding: 12px 18px; flex-wrap: wrap; gap: 8px; }
   .site-header nav { order: 3; width: 100%; display: flex; justify-content: center; gap: 16px; font-size: 12px; margin: 0; padding: 5px 0; }
   .site-header nav a:first-child, .site-header nav a:last-child { display: inline; }
   .nav-download { padding: 10px 13px; font-size: 12px; gap: 5px; }
   .hero { padding-top: 20px; }
-  .hero-mascot { position: relative; width: 78px; right: auto; top: auto; margin: 13px auto -18px; }
-  .hero-mascot .boop-message, .cloud-one { display: none; }
+  .hero-clouds { display: flex; justify-content: space-between; width: min(78%, 360px); margin: 14px auto -8px; }
+  .hero-cloud { position: relative; top: auto; left: auto; right: auto; width: clamp(55px, 17vw, 90px); }
   .how-grid { grid-template-columns: 1fr; gap: 8px; }
   .how-card { padding: 12px; }
   .demo-stage { grid-template-columns: 1fr; padding: 15px 12px; gap: 8px; }
@@ -81,18 +86,8 @@
 @media (prefers-reduced-motion: reduce) {
   .brand img, .demo-mascot img { animation: none; }
 }
-/* Paired Ollie illustrations frame the hero on wider screens. */
-.hero-mascot-left { left: 6%; right: auto; transform: rotate(-8deg); }
-@media (min-width: 1100px) {
-  .hero-mascot-left { left: 8%; right: auto; }
-}
 @media (min-width: 701px) and (max-width: 950px) {
-  .hero-mascot-left { left: 2%; }
   .hero-copy h1 { font-size: clamp(52px, 8vw, 76px); }
-}
-@media (max-width: 700px) {
-  .hero-mascots { display: flex; justify-content: space-between; align-items: center; margin: 15px auto -10px; width: min(70%, 330px); }
-  .hero-mascots .hero-mascot { position: relative; top: auto; left: auto; right: auto; width: clamp(60px, 17vw, 90px); margin: 0; }
 }
 
 /* Each card opens its explanation and gives a little visual feedback. */

@@ -1,4 +1,5 @@
 import { ArrowRight } from "lucide-react";
+import content from "../../content/site-content.json";
 
 export const plushUrl = "/assets/ollie-plush.png";
 export const releaseUrl = "https://github.com/NikhilRaikwar/ollie/releases/latest";
@@ -32,10 +33,7 @@ export function InstallGuide() {
   return <details className="install-guide">
     <summary>How to install APK on Android <span aria-hidden="true">⌄</span></summary>
     <ol>
-      <li>Download <strong>ollie.apk</strong> from the latest release and open it.</li>
-      <li>If prompted, turn on <strong>Allow from this source</strong> for your browser or file manager.</li>
-      <li>If Play Protect shows a warning, review it. To proceed, tap <strong>More details → Install anyway</strong> if available.</li>
-      <li>For restricted Accessibility settings on Android 13+, open <strong>App info → ⋮ → Allow restricted settings</strong> if needed.</li>
+      {content.installSteps.map((step) => <li key={step.name}><strong>{step.name}</strong> — {step.text}</li>)}
     </ol>
   </details>;
 }

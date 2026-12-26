@@ -56,11 +56,6 @@
 .policy-page article section + section { margin-top: 20px; }
 .policy-page h2 { text-align: left; font-size: 23px; letter-spacing: -.5px; }
 .policy-page article p { color: var(--pencil); font-size: 15px; line-height: 1.7; margin: 6px 0 0; }
-.ollie-pointer { width: 32px; height: 36px; }
-.ollie-pointer-plush { transform: translate(9px, 8px) rotate(var(--pointer-lean, 0deg)); }
-.ollie-pointer[data-interactive=true] .ollie-pointer-plush { transform: translate(9px, 8px) rotate(var(--pointer-lean, 0deg)) scale(1.15); }
-.ollie-pointer[data-pressed=true] .ollie-pointer-plush { transform: translate(9px, 8px) scale(1.15, .85); }
-.ollie-pointer-plush img { animation: logo-breathe 2.6s ease-in-out infinite; }
 @keyframes logo-breathe { 0%, 100% { transform: translateY(0) rotate(-5deg) scale(1); } 50% { transform: translateY(-3px) rotate(4deg) scale(1.025, .98); } }
 @media (min-width: 1100px) { .hero-mascot { right: 8%; } }
 @media (max-width: 950px) { .hero-mascot { right: 2%; width: 90px; top: 70px; } }
@@ -84,14 +79,43 @@
   .safety-card { padding: 15px; gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .brand img, .ollie-pointer-plush img, .demo-mascot img { animation: none; }
-  .ollie-pointer { display: none; }
+  .brand img, .demo-mascot img { animation: none; }
 }
-.install-steps {
-  max-width: 640px;
-  margin: 1rem auto 0;
-  padding-left: 1.5rem;
-  text-align: left;
+/* Paired Ollie illustrations frame the hero on wider screens. */
+.hero-mascot-left { left: 6%; right: auto; transform: rotate(-8deg); }
+@media (min-width: 1100px) {
+  .hero-mascot-left { left: 8%; right: auto; }
 }
-.install-steps li { padding: .35rem 0 .35rem .35rem; }
-.install-steps p { margin: .2rem 0 0; }
+@media (min-width: 701px) and (max-width: 950px) {
+  .hero-mascot-left { left: 2%; }
+  .hero-copy h1 { font-size: clamp(52px, 8vw, 76px); }
+}
+@media (max-width: 700px) {
+  .hero-mascots { display: flex; justify-content: space-between; align-items: center; margin: 15px auto -10px; width: min(70%, 330px); }
+  .hero-mascots .hero-mascot { position: relative; top: auto; left: auto; right: auto; width: clamp(60px, 17vw, 90px); margin: 0; }
+}
+
+/* Each card opens its explanation and gives a little visual feedback. */
+.feature-card { isolation: isolate; cursor: pointer; }
+.feature-card:focus-visible { outline: 3px solid var(--helper-blue); outline-offset: 3px; }
+.feature-explore { position: absolute; bottom: 10px; right: 12px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--pencil); opacity: .7; transition: opacity .2s, transform .2s; }
+.feature-card:hover .feature-explore, .feature-card:focus-visible .feature-explore { opacity: 1; transform: translateX(2px); }
+.feature-art svg { transition: transform .25s ease; }
+.feature-card:hover .feature-art svg, .feature-card:focus-visible .feature-art svg { animation: feature-rock .75s ease-in-out infinite alternate; }
+.feature-card.blue:hover .feature-art svg, .feature-card.blue:focus-visible .feature-art svg { animation-name: feature-pulse; }
+.feature-card.pink:hover .feature-art svg, .feature-card.pink:focus-visible .feature-art svg { animation-name: feature-float; }
+.feature-card.green:hover .feature-art svg, .feature-card.green:focus-visible .feature-art svg { animation-name: feature-point; }
+@keyframes feature-rock { from { transform: rotate(-8deg); } to { transform: rotate(7deg) scale(1.08); } }
+@keyframes feature-pulse { from { transform: scale(.96); } to { transform: scale(1.14); } }
+@keyframes feature-float { from { transform: translateY(0) rotate(-5deg); } to { transform: translateY(-7px) rotate(4deg); } }
+@keyframes feature-point { from { transform: rotate(-12deg); } to { transform: rotate(18deg); } }
+
+.safety-card { flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 30px 22px; }
+.safety-card > svg { color: var(--helper-blue); }
+.safety-card h2 { text-align: center; }
+.safety-card p { max-width: 540px; margin: 0 auto; }
+.safety-card .text-link { justify-content: center; }
+@media (prefers-reduced-motion: reduce) {
+  .feature-card:hover .feature-art svg, .feature-card:focus-visible .feature-art svg { animation: none; }
+  .feature-explore { transition: none; }
+}

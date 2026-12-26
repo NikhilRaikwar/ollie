@@ -10,9 +10,9 @@
     ["Do I need an account or a special phone?", "The app does not require an Ollie account. It needs an Android phone, internet access and permission for the features you enable. Screen controls vary by phone and app."]
   ],
   "installSteps": [
-    {"name": "Download the APK", "text": "Download ollie.apk from the latest GitHub release on your Android phone."},
-    {"name": "Install and review permissions", "text": "Open the APK, review Android's prompts and allow installation from that source if you choose. Enable the permissions for the features you want."},
-    {"name": "Wake Ollie", "text": "Wake Ollie in the app, tap the floating bubble and speak your request. Review any sensitive action before confirming."}
+    {"name": "Download", "text": "Get ollie.apk from the latest GitHub release."},
+    {"name": "Install", "text": "Open the APK and review Android's prompts. Allow from this source if needed."},
+    {"name": "Speak", "text": "Wake Ollie, tap the floating bubble and say what you need."}
   ],
   "featureList": ["Indian languages", "Works over any app", "Scan & Explain", "Safety & confirmation", "Show Me", "Stops procrastination"]
 }

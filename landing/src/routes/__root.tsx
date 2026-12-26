@@ -12,7 +12,6 @@ import type { ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import polishCss from "../landing-polish.css?url";
-import { OlliePointer } from "@/components/ollie-pointer";
 
 function NotFoundComponent() {
   return (
@@ -101,7 +100,6 @@ function RootShell({ children }: { children: ReactNode }) {
       </head>
       <body>
         {children}
-        <OlliePointer />
         <Scripts />
       </body>
     </html>

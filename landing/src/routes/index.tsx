@@ -8,7 +8,7 @@ import content from "../../content/site-content.json";
 import { homeGraph, homeTitle, homeDescription, safeJson } from "@/lib/seo-data.mjs";
 import { siteSeo } from "@/lib/site-seo";
 
-const { faqs, installSteps } = content;
+const { faqs } = content;
 
 const features = [
   { title: "Indian languages", subtitle: "Auto-detect voice", icon: Volume2, color: "blue", detail: "Speak in Hindi, Hinglish, Tamil, Marathi and other supported Indian languages. Ollie detects the language of your request and responds in it." },
@@ -93,7 +93,10 @@ function Index() {
           <div className="hero-actions"><DownloadLink/><a className="demo-link" href="#try-ollie">Try the demo <ArrowDown size={17}/></a></div>
           <InstallGuide/>
         </div>
-        <div className="hero-mascot"><Mascot/></div>
+        <div className="hero-mascots">
+          <div className="hero-mascot hero-mascot-left"><Mascot/></div>
+          <div className="hero-mascot hero-mascot-right"><Mascot/></div>
+        </div>
         <CloudDecoration/>
         <div className="landscape"><img src="/assets/ollie-meadow.png" width={2160} height={720} alt="Ollie friends in a flower-filled meadow" fetchPriority="high"/></div>
       </section>
@@ -113,18 +116,15 @@ function Index() {
         <div className="feature-grid">{features.map((feature, index) => <button key={feature.title} className={"feature-card " + feature.color} onClick={() => setDetail(index)}>
           <h3>{feature.title}</h3><span className="feature-subtitle">{feature.subtitle}</span>
           <div className="feature-art" aria-hidden="true"><feature.icon size={65} strokeWidth={1.35}/></div>
+          <span className="feature-explore" aria-hidden="true">Explore <ArrowRight size={13}/></span>
         </button>)}</div>
       </section>
       <PhoneDemo/>
       <section className="safety-section content-width" id="safety">
-        <div className="safety-card"><ShieldCheck size={43} strokeWidth={1.5}/><div><h2>You stay in control</h2>
+        <div className="safety-card"><ShieldCheck size={43} strokeWidth={1.5} aria-hidden="true"/><div><h2>You stay in control</h2>
           <p>Ollie asks before sensitive actions. Review the details of a message or payment yourself, and stop a task whenever you need to.</p>
           <a className="text-link" href="/accessibility-disclosure">Read the accessibility disclosure <ArrowRight size={15}/></a>
         </div></div>
-      </section>
-      <section className="download-section content-width" id="install"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><DownloadLink/><InstallGuide/>
-        <h3>Install and start in 3 steps</h3>
-        <ol className="install-steps">{installSteps.map((step) => <li key={step.name}><strong>{step.name}</strong><p>{step.text}</p></li>)}</ol>
       </section>
       <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>
         {faqs.map(([question, answer]) => <details key={question}><summary>{question}<span aria-hidden="true">+</span></summary><p>{answer}</p></details>)}

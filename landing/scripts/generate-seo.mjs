@@ -30,6 +30,7 @@ ${[["twitter:card", "summary_large_image"], ["twitter:title", homeTitle], ["twit
   <header><a href="/">Ollie</a><nav aria-label="Main navigation"><a href="#how-it-works">How it works</a> · <a href="#features">Features</a> · <a href="#safety">Safety</a> · <a href="#faq">FAQ</a></nav></header>
   <main>
     <section><h1>Your own little phone helper.</h1><p>${e(homeDescription)}</p><a href="${releaseUrl}">Download APK</a>
+      <details><summary>How to install APK on Android</summary><ol>${content.installSteps.map((step) => `<li><strong>${e(step.name)}</strong> — ${e(step.text)}</li>`).join("")}</ol></details>
       <img src="/assets/ollie-meadow.png" width="2160" height="720" fetchpriority="high" alt="Ollie friends in a flower-filled meadow">
     </section>
     <section id="how-it-works"><h2>How it works</h2><p>Tap Ollie, speak your goal and follow the next step. Review sensitive actions before confirming.</p></section>
@@ -37,7 +38,6 @@ ${[["twitter:card", "summary_large_image"], ["twitter:title", homeTitle], ["twit
       <ul>${content.featureList.map((feature) => `<li>${e(feature)}</li>`).join("")}</ul>
     </section>
     <section id="safety"><h2>You stay in control</h2><p>Ollie asks before sensitive actions. Review the details yourself and stop a task whenever you need to.</p></section>
-    <section id="install"><h2>Install and start in 3 steps</h2><ol>${content.installSteps.map((step) => `<li><strong>${e(step.name)}</strong><p>${e(step.text)}</p></li>`).join("")}</ol></section>
     <section id="faq"><h2>A little more about Ollie</h2>${content.faqs.map(([question, answer]) => `<details><summary>${e(question)}</summary><p>${e(answer)}</p></details>`).join("")}</section>
   </main>
   <footer><a href="/privacy">Privacy policy</a> · <a href="/terms">Terms</a> · <a href="/data-policy">Data policy</a> · <a href="/accessibility-disclosure">Accessibility disclosure</a></footer>

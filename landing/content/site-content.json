@@ -1,0 +1,18 @@
+{
+  "faqs": [
+    ["What is Ollie?", "Ollie is an open-source Android helper. Speak a goal, and it can open apps, guide you through visible controls, or explain a selected document."],
+    ["Which languages can I speak?", "Ollie uses Sarvam AI to detect supported languages, including Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam and English. Hinglish is supported as code-mixed speech. Accuracy can vary with noise and pronunciation."],
+    ["How do I install Ollie?", "Download ollie.apk from the latest GitHub release and open it on Android. If prompted, allow installation from that source. Review any Play Protect warning and use More details → Install anyway if you choose to proceed."],
+    ["Why does Ollie need Accessibility?", "Accessibility lets Ollie read visible controls and perform requested steps in other apps. You review an in-app disclosure before opening Android settings. You can disable it at any time."],
+    ["Will Ollie send messages or payments on its own?", "Ollie is designed to pause for your confirmation before sending messages or posts, making payments, submitting forms, using verification codes, or deleting data. Always review the action and stop the task if it looks wrong."],
+    ["What can Scan & Explain read?", "You can select a PDF or image, or take a photo of a bill, notice, form, prescription or label. Ollie can summarize it and highlight dates and amounts. Check important information against the original."],
+    ["What happens to my voice and documents?", "Voice requests and selected screen context are sent to the Ollie backend and processed with Sarvam AI. Selected documents go to Sarvam Document AI, which retains uploads and results for 45 days by default. See the privacy policy for details."],
+    ["Do I need an account or a special phone?", "The app does not require an Ollie account. It needs an Android phone, internet access and permission for the features you enable. Screen controls vary by phone and app."]
+  ],
+  "installSteps": [
+    {"name": "Download the APK", "text": "Download ollie.apk from the latest GitHub release on your Android phone."},
+    {"name": "Install and review permissions", "text": "Open the APK, review Android's prompts and allow installation from that source if you choose. Enable the permissions for the features you want."},
+    {"name": "Wake Ollie", "text": "Wake Ollie in the app, tap the floating bubble and speak your request. Review any sensitive action before confirming."}
+  ],
+  "featureList": ["Indian languages", "Works over any app", "Scan & Explain", "Safety & confirmation", "Show Me", "Stops procrastination"]
+}

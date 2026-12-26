@@ -5,8 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
+    "prebuild": "node scripts/generate-seo.mjs",
     "build": "vite build",
+    "postbuild": "node scripts/collect-dist.mjs",
     "typecheck": "tsc --noEmit",
+    "test:seo": "node scripts/check-seo.mjs",
+    "test:preview": "node scripts/verify-preview.mjs",
     "build:dev": "vite build --mode development",
     "preview": "vite preview"
   },

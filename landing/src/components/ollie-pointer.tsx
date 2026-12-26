@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-const mascot = { url: "/assets/ollie-avatar.svg" };
+const mascot = { url: "/assets/ollie-plush.png" };
 
 /** Decorative mouse replacement: never intercepts a visitor's clicks. */
 export function OlliePointer() {
@@ -15,20 +15,34 @@ export function OlliePointer() {
     const element = pointer.current;
     if (!loaded || !element) return;
     const mouseAvailable = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     element.dataset["ready"] = "true";
     let lastX = 0;
     let active = false;
+    let x = 0, y = 0, targetX = 0, targetY = 0, frame = 0;
+    const animate = () => {
+      if (!active) return;
+      x += (targetX - x) * .3;
+      y += (targetY - y) * .3;
+      element.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      if (Math.abs(targetX - x) + Math.abs(targetY - y) > .3) frame = requestAnimationFrame(animate);
+      else { frame = 0; }
+    };
     const hide = () => {
       active = false;
+      cancelAnimationFrame(frame);
+      frame = 0;
       element.dataset["visible"] = "false";
       document.documentElement.classList.remove("ollie-pointer-active");
     };
     const move = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || !mouseAvailable.matches) { hide(); return; }
+      if (event.pointerType !== "mouse" || !mouseAvailable.matches || reducedMotion.matches) { hide(); return; }
       const lean = active ? Math.max(-18, Math.min(18, (event.clientX - lastX) * 1.2)) : 0;
       lastX = event.clientX;
+      if (!active) { x = event.clientX; y = event.clientY; }
       active = true;
-      element.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0)`;
+      targetX = event.clientX; targetY = event.clientY;
+      if (!frame) frame = requestAnimationFrame(animate);
       element.style.setProperty("--pointer-lean", `${lean}deg`);
       element.dataset["visible"] = "true";
       element.dataset["interactive"] = String(event.target instanceof Element && !!event.target.closest("a, button, summary, input, select, textarea, [role='button']"));
@@ -46,6 +60,7 @@ export function OlliePointer() {
     document.addEventListener("pointerout", leave);
     window.addEventListener("keydown", keyboard);
     mouseAvailable.addEventListener("change", hide);
+    reducedMotion.addEventListener("change", hide);
     return () => {
       hide();
       window.removeEventListener("pointermove", move);
@@ -56,6 +71,7 @@ export function OlliePointer() {
       document.removeEventListener("pointerout", leave);
       window.removeEventListener("keydown", keyboard);
       mouseAvailable.removeEventListener("change", hide);
+      reducedMotion.removeEventListener("change", hide);
     };
   }, [loaded]);
 

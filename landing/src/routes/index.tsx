@@ -1,153 +1,149 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState, type CSSProperties } from "react";
-import { ArrowRight, ArrowDown, ArrowUpRight, Mic, Smartphone, ReceiptText, AlarmClock, MessageCircle, ShieldCheck, Check, Sparkles, Volume2, Pause, Play } from "lucide-react";
+import { useState, type CSSProperties } from "react";
+import { ArrowRight, ArrowDown, Mic, Smartphone, ScanLine, AlarmClock, ShieldCheck, Compass, Check, Sparkles, Volume2, FileSearch, Play, RotateCcw, MessageCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-const mascot = { url: "/assets/ollie-avatar.svg" };
-const plush = { url: "/assets/ollie-plush.png" };
-const meadow = { url: "/assets/ollie-meadow.png" };
-const repositoryUrl = "https://github.com/NikhilRaikwar/ollie";
-const releaseUrl = "https://github.com/NikhilRaikwar/ollie/releases/latest";
-type PolicyPage = "privacy" | "terms";
-const policyCopy: Record<PolicyPage, { title: string; text: string }> = {
-  privacy: {
-    title: "Privacy policy",
-    text: "Ollie records a short voice request only after you tap the floating Ollie bubble. It sends the recording over HTTPS to the Ollie backend for Saaras transcription, planning with Sarvam 105B, and a Bulbul spoken reply. When you ask for help inside another app, Ollie can send a compact snapshot of visible screen controls. Password and OTP fields are redacted when Android exposes those labels. Selected scans are sent to Sarvam Document AI; Sarvam keeps uploaded documents and results for 45 days by default. Ollie has no ads, does not sell personal data, and keeps recent activity titles on your device where you can clear them.",
-  },
-  terms: {
-    title: "Terms and conditions",
-    text: "Ollie is open-source software under the MIT License and is provided without warranty. You remain in control: review each screen and confirmation before messages or posts are sent, payments are made, forms are submitted, verification codes are entered, or data is deleted. Ollie is a general helper, not legal, medical, or financial advice. Use it lawfully on devices and accounts you are allowed to access.",
-  },
-};
+import { DownloadLink, InstallGuide, SiteFooter, SiteHeader, plushUrl } from "@/components/site-chrome";
+import { demoFlows, demoLanguages, examples, type DemoFlow, type DemoLanguage } from "@/lib/demo-examples";
+import content from "../../content/site-content.json";
+import { homeGraph, homeTitle, homeDescription, safeJson } from "@/lib/seo-data.mjs";
+import { siteSeo } from "@/lib/site-seo";
+
+const { faqs, installSteps } = content;
+
+const features = [
+  { title: "Indian languages", subtitle: "Auto-detect voice", icon: Volume2, color: "blue", detail: "Speak in Hindi, Hinglish, Tamil, Marathi and other supported Indian languages. Ollie detects the language of your request and responds in it." },
+  { title: "Works over any app", subtitle: "Your floating helper", icon: Smartphone, color: "pink", detail: "Tap the floating Ollie bubble to ask for help with a visible screen. Some apps and protected screens may limit what Accessibility can read." },
+  { title: "Scan & Explain", subtitle: "For everyday documents", icon: ScanLine, color: "lilac", detail: "Choose a photo or PDF of a bill, notice, form or label. Ollie can explain it, highlight dates and amounts, and suggest a next step." },
+  { title: "Safety & confirmation", subtitle: "You approve risky steps", icon: ShieldCheck, color: "peach", detail: "Ollie asks before sending, paying, submitting or deleting. Check the recipient and amount yourself. Ollie cannot guarantee that a payment or message is safe." },
+  { title: "Show Me", subtitle: "Guided help", icon: Compass, color: "green", detail: "Ask Ollie how to do something and get a spoken explanation or help with the next visible control. Stop the task at any time." },
+  { title: "Stops procrastination", subtitle: "One small step", icon: AlarmClock, color: "yellow", detail: "Turn an everyday goal into a manageable next step, from finding a file to opening the app you need." },
+];
 
 export const Route = createFileRoute("/")({
-  head: () => ({ meta: [
-    { title: "Ollie — Your own little phone helper" },
-    { name: "description", content: "Meet Ollie, an open-source, voice-first Android helper for Indian languages. Leave the little things with Ollie." },
-    { property: "og:title", content: "Ollie — Your own little phone helper" },
-    { property: "og:description", content: "A little blue friend. A little less to do. Meet your voice-first Android helper." },
-    { property: "og:type", content: "website" },
-    { name: "twitter:card", content: "summary_large_image" },
-  ] }),
+  head: () => ({
+    ...siteSeo("/", homeTitle, homeDescription),
+    scripts: [{ type: "application/ld+json", children: safeJson(homeGraph(content)) }],
+  }),
   component: Index,
 });
 
-function Cloud({ className = "" }: { className?: string }) {
-  return <svg className={`cloud ${className}`} viewBox="0 0 130 65" fill="none" aria-hidden="true"><path d="M8 50C0 36 16 26 28 30C25 9 49 4 61 20C74-3 105 5 105 31C124 23 136 48 119 52Z"/><path d="M20 54h87M34 60h49"/><path className="cloud-hatch" d="m12 45 8-7m-1 11 9-8m70 7 11-9m-1 10 9-7"/></svg>;
-}
-
-function Mascot({ className = "", paused = false }: { className?: string; paused?: boolean }) {
+function Mascot() {
   const [happy, setHappy] = useState(false);
   const [tilt, setTilt] = useState(0);
-  return <button className={`mascot ${className} ${happy ? "happy" : ""} ${paused ? "paused" : ""}`} aria-label="Give Ollie a little boop" onClick={() => setHappy(!happy)} onPointerMove={(e) => { const box = e.currentTarget.getBoundingClientRect(); setTilt(((e.clientX - box.left) / box.width - .5) * 18); }} onPointerLeave={() => setTilt(0)} style={{ "--tilt": `${tilt}deg` } as CSSProperties}>
-    <span className="mascot-body"><img src={plush.url} width="620" height="690" alt="Ollie, your little blue friend" /><span className="plush-wave" aria-hidden="true"><img src={plush.url} alt=""/></span><span className="mascot-cheek left"/><span className="mascot-cheek right"/></span>
-    <span className="boop-message">{happy ? "You're my favourite! ♡" : "psst… boop me!"}</span>
-    {happy && <span className="little-heart" aria-hidden="true">♡</span>}
+  return <button className={"mascot " + (happy ? "happy" : "")} aria-label="Boop Ollie" onClick={() => setHappy(!happy)}
+    onPointerMove={(e) => { const box = e.currentTarget.getBoundingClientRect(); setTilt(((e.clientX - box.left) / box.width - .5) * 14); }}
+    onPointerLeave={() => setTilt(0)} style={{ "--tilt": tilt + "deg" } as CSSProperties}>
+    <span className="mascot-body"><img src={plushUrl} width={816} height={892} alt="Ollie, a fuzzy sky-blue plush friend"/></span>
+    <span className="boop-message">{happy ? "Hello, friend! ♡" : "Boop me!"}</span>
   </button>;
 }
 
-const features = [
-  { title: <>Voice in any<br/>Indian language</>, color: "blue", icon: "voice", detail: "Speak naturally. Ollie is designed to understand you in your own language." },
-  { title: <>Sees your phone<br/>screen</>, color: "pink", icon: "phone", detail: "A helper that understands what's on your screen, so you don't have to explain every little thing." },
-  { title: <>Reads bills<br/>& forms</>, color: "lilac", icon: "bill", detail: "Make sense of everyday bills and forms with a little help from Ollie." },
-  { title: <>Stops<br/>procrastination</>, color: "yellow", icon: "clock", detail: "Turn your ‘I'll do it later’ into a small, manageable next step." },
-  { title: <>Works over<br/>any app</>, color: "green", icon: "chat", detail: "Ollie is designed to help across your Android apps, right where you need it." },
-  { title: <>Safe human<br/>confirmation</>, color: "peach", icon: "shield", detail: "You're always in charge. Ollie asks for your confirmation before taking an action." },
-];
-const languages = ["Hindi", "Hinglish", "Tamil"] as const;
-type Language = typeof languages[number];
-const demoCopy: Record<Language, { request: string; prompt: string }> = {
-  Hindi: { request: "माँ को मैसेज भेज दो", prompt: "माँ को मैसेज भेजूँ?" },
-  Hinglish: { request: "Mom ko message bhej do", prompt: "Send message to Mom?" },
-  Tamil: { request: "அம்மாவுக்கு செய்தி அனுப்பு", prompt: "அம்மாவுக்கு அனுப்பவா?" },
-};
+function PhoneDemo() {
+  const [language, setLanguage] = useState<DemoLanguage>("Hinglish");
+  const [flow, setFlow] = useState<DemoFlow>("Find a file");
+  const [step, setStep] = useState(-1);
+  const [choice, setChoice] = useState<"approved" | "cancelled" | null>(null);
+  const example = examples[flow][language];
+  const reset = () => { setStep(-1); setChoice(null); };
+  const complete = step >= example.steps.length;
+  return <section className="demo-section content-width" id="try-ollie" aria-labelledby="demo-title">
+    <h2 id="demo-title">Take Ollie for a spin</h2>
+    <p className="section-note">Pick a language and a task to see how a request could unfold.</p>
+    <div className="demo-stage">
+      <div className="demo-controls">
+        <div className="control-label">1 · Choose a language</div>
+        <div className="demo-options" role="group" aria-label="Demo language">{demoLanguages.map((item) =>
+          <button key={item} aria-pressed={language === item} onClick={() => { setLanguage(item); reset(); }}><Volume2 size={15}/>{item}</button>)}</div>
+        <div className="control-label">2 · Choose a task</div>
+        <div className="demo-options flow-options" role="group" aria-label="Demo task">{demoFlows.map((item) =>
+          <button key={item} aria-pressed={flow === item} onClick={() => { setFlow(item); reset(); }}>{item}</button>)}</div>
+        <p className="demo-hint">This is an interactive preview. It does not access your phone or perform actions.</p>
+      </div>
+      <div className="phone-frame" aria-label="Ollie phone preview">
+        <div className="phone-camera"/>
+        <div className="phone-content">
+          <div className="demo-mascot"><img src={plushUrl} alt=""/></div>
+          <div className="voice-request"><Mic size={15}/><span lang={language === "Tamil" ? "ta" : language === "Marathi" ? "mr" : language === "Hindi" ? "hi" : undefined}>{example.request}</span></div>
+          <div className="confirmation" aria-live="polite">
+            {step < 0 ? <><p>Ready to preview?</p><button className="demo-primary" onClick={() => setStep(0)}><Play size={14}/> Start preview</button></> :
+              choice ? <><p>{choice === "approved" ? "Confirmed in the demo. No payment was made." : "Cancelled. No payment was made."}</p><button className="demo-primary" onClick={reset}><RotateCcw size={14}/> Replay</button></> :
+              complete ? <><p>Preview complete.</p><button className="demo-primary" onClick={reset}><RotateCcw size={14}/> Replay</button></> :
+              <><p>{example.steps[step]}</p>
+                {example.confirmation && step === example.steps.length - 1 ?
+                  <><p className="confirm-question">{example.confirmation}</p><div className="confirmation-actions"><button onClick={() => setChoice("approved")}><Check size={14}/> Confirm</button><button onClick={() => setChoice("cancelled")}>Cancel</button></div></> :
+                  <button className="demo-primary" onClick={() => setStep(step + 1)}>Next step <ArrowRight size={14}/></button>}
+              </>}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>;
+}
 
 function Index() {
-  const [ready, setReady] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [language, setLanguage] = useState<Language>("Hinglish");
-  const [demoState, setDemoState] = useState("confirm");
-  const [demoResult, setDemoResult] = useState("");
   const [detail, setDetail] = useState<number | null>(null);
-  const [policy, setPolicy] = useState<PolicyPage | null>(null);
-  useEffect(() => { setReady(true); setPaused(window.matchMedia("(prefers-reduced-motion: reduce)").matches); }, []);
-  async function confirmDemo() {
-    const apiUrl = import.meta.env["VITE_API_URL"]?.replace(/\/$/, "");
-    if (!apiUrl) {
-      setDemoResult("Demo complete. No real message was sent.");
-      setDemoState("sent");
-      return;
-    }
-    try {
-      const response = await fetch(`${apiUrl}/api/plan`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          goal: demoCopy[language].request,
-          language_code: language === "Hindi" ? "hi-IN" : language === "Tamil" ? "ta-IN" : "hi-IN",
-          current_package: "com.example.chat",
-          ui_nodes: [{ id: "mom-chat", text: "Mom chat", clickable: true }, { id: "send-button", text: "Send message", clickable: true }],
-          step_history: [],
-        }),
-      });
-      if (!response.ok) throw new Error("Planner request failed");
-      const payload = await response.json();
-      const needsConfirmation = payload.action === "ask_confirmation" || payload.requires_confirmation;
-      const spokenReply = payload.spoken_reply || (needsConfirmation ? "Please check before sending. Nothing has been sent." : "This is only a demo. Nothing was sent.");
-      const speech = await fetch(`${apiUrl}/api/tts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: spokenReply,
-          language_code: language === "Hindi" ? "hi-IN" : language === "Tamil" ? "ta-IN" : "hi-IN",
-        }),
-      });
-      if (!speech.ok) throw new Error("Voice response unavailable");
-      const audioUrl = URL.createObjectURL(await speech.blob());
-      const player = new Audio(audioUrl);
-      player.addEventListener("ended", () => URL.revokeObjectURL(audioUrl), { once: true });
-      void player.play().catch(() => undefined);
-      setDemoResult(needsConfirmation ? "Ollie asks before sending. No message was sent." : "Demo complete. No real message was sent.");
-    } catch {
-      setDemoResult("Backend unavailable. This demo did not send a message.");
-    }
-    setDemoState("sent");
-  }
-  return <div className={`ollie-page ${paused ? "motion-off" : ""}`}>
-    <header className="site-header">
-      <a className="brand" href="#home" aria-label="Ollie home"><img src={mascot.url} alt=""/>Ollie</a>
-      <nav aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#features">Features</a><a href="#try-ollie">Try Ollie</a><a href="#faq">FAQ</a></nav>
-      <a className="github-link" href={repositoryUrl} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={17}/></a>
-    </header>
+  return <div className="ollie-page">
+    <SiteHeader/>
     <main id="home">
       <section className="hero" aria-labelledby="hero-title">
-        <div className="hero-copy"><div className="eyebrow"><span/> A little friend. A lot of help.</div><h1 id="hero-title">Your own little<br/>phone <span className="helper">helper.<svg viewBox="0 0 400 24" aria-hidden="true"><path d="M5 16Q192 0 395 13M20 22Q187 9 365 19"/></svg></span></h1>
-        <p>Open-source, voice-first Android agent for<br className="desktop-break"/> Indian languages. Powered by Sarvam AI.</p>
-        <div className="hero-actions"><a className="pill-button" href={releaseUrl} target="_blank" rel="noreferrer">Download APK <ArrowRight size={19}/></a><a className="demo-link" href="#try-ollie">Try the demo <ArrowDown size={17}/></a></div></div>
-        <div className="floating-friend"><Mascot paused={paused}/><svg className="paper-plane" viewBox="0 0 100 80" aria-hidden="true"><path d="M8 35 90 8 57 69 40 47Z"/><path className="plane-coral" d="M8 35 90 8 40 47Z"/><path d="m40 47 50-39-39 48-11-9v17l11-8"/></svg><svg className="flight-path" viewBox="0 0 180 100" aria-hidden="true"><path d="M0 70C75 119 135 19 104 16C58 9 80 116 173 24"/></svg></div>
-        <Cloud className="cloud-one"/><Cloud className="cloud-two"/>
-        <div className="landscape" id="how-it-works"><img src={meadow.url} alt="Two little blue Ollie friends helping with a phone and a map in a flowery village meadow" fetchPriority="high"/></div>
+        <div className="hero-copy">
+          <div className="eyebrow"><span/> A little friend. A lot of help.</div>
+          <h1 id="hero-title">Your own little<br/>phone <span className="helper">helper.<svg viewBox="0 0 400 24" aria-hidden="true"><path d="M5 16Q192 0 395 13M20 22Q187 9 365 19"/></svg></span></h1>
+          <p>Speak naturally. Let Ollie help with everyday phone tasks<br className="desktop-break"/> in your language, powered by Sarvam AI.</p>
+          <div className="hero-actions"><DownloadLink/><a className="demo-link" href="#try-ollie">Try the demo <ArrowDown size={17}/></a></div>
+          <InstallGuide/>
+        </div>
+        <div className="hero-mascot"><Mascot/></div>
+        <CloudDecoration/>
+        <div className="landscape"><img src="/assets/ollie-meadow.png" width={2160} height={720} alt="Ollie friends in a flower-filled meadow" fetchPriority="high"/></div>
       </section>
-      <section className="feature-section content-width" id="features" aria-labelledby="features-title"><h2 id="features-title">Leave it with Ollie</h2><p className="section-note">The everyday stuff, made a little easier.</p>
-        <div className="feature-grid">{features.map((feature, i) => <button key={feature.color} className={`feature-card ${feature.color}`} onClick={() => setDetail(i)}><h3>{feature.title}</h3><div className="feature-art" aria-hidden="true">
-          {feature.icon === "voice" && <div className="waveform">{[12,24,36,24,48,64,43,30,54,65,42,25,39,27,20,10].map((h, j) => <span key={j} style={{ height: h, animationDelay: `${j * .08}s` }}/>)}</div>}
-          {feature.icon === "phone" && <div className="drawn-phone"><span/><Mic size={46} strokeWidth={2}/></div>}
-          {feature.icon === "bill" && <div className="drawn-bill"><ReceiptText size={50} strokeWidth={1.4}/><span>a little<br/>less paperwork</span></div>}
-          {feature.icon === "clock" && <AlarmClock className="clock-art" size={94} strokeWidth={1.4}/>}
-          {feature.icon === "chat" && <div className="chat-art"><MessageCircle/><MessageCircle/><MessageCircle/></div>}
-          {feature.icon === "shield" && <ShieldCheck className="shield-art" size={98} strokeWidth={1.35}/>}
-        </div><span className="card-discover">Meet your helper <ArrowUpRight size={14}/></span></button>)}</div>
+      <section className="how-section content-width" id="how-it-works">
+        <h2>How it works</h2><p className="section-note">A little help in three simple steps.</p>
+        <div className="how-grid">
+          {[["Speak", "Tap Ollie and say what you need in your own language.", Mic],
+            ["Understand", "Ollie detects your language and looks at the context you share.", MessageCircle],
+            ["Get help", "Follow the next step or review a confirmation when needed.", Sparkles]].map(([title, description, Icon], index) => {
+              const StepIcon = Icon as typeof Mic;
+              return <div className="how-card" key={String(title)}><span className="step-icon"><StepIcon size={23}/></span><div><h3>{index + 1}. {String(title)}</h3><p>{String(description)}</p></div></div>;
+            })}
+        </div>
       </section>
-      <section className="demo-section content-width" id="try-ollie" aria-labelledby="demo-title"><h2 id="demo-title">Take Ollie for a spin</h2><p className="section-note">A tiny preview of your new sidekick. No install needed.</p>
-        <div className="demo-stage"><Sparkles className="demo-sparkle one" size={29}/><Sparkles className="demo-sparkle two" size={22}/><span className="demo-sticker">you say it.<br/><em>Ollie gets it.</em></span>
-          <div className="phone-frame"><div className="phone-camera"/><div className="phone-content"><div className="demo-mascot"><Mascot paused={paused}/></div><div className="confirmation" aria-live="polite">{demoState === "confirm" ? <><p>{demoCopy[language].prompt}</p><div className="confirmation-actions"><button onClick={confirmDemo}><Check size={15}/> Confirm demo</button><button onClick={() => { setDemoState("cancelled"); setDemoResult(""); }}>Cancel</button></div></> : <><p>{demoState === "sent" ? demoResult || "Demo complete. No real message was sent." : "No problem. You're in control."}</p><button className="try-again" onClick={() => { setDemoState("confirm"); setDemoResult(""); }}>Try again <ArrowRight size={14}/></button></>}</div><div className="voice-request"><Mic size={13}/><span>“{demoCopy[language].request}”</span></div></div></div>
-          <div className="language-tabs" role="group" aria-label="Demo language">{languages.map((l) => <button key={l} aria-pressed={language === l} onClick={() => { setLanguage(l); setDemoState("confirm"); setDemoResult(""); }}><Volume2 size={17}/>{l}</button>)}</div>
-        </div><p className="demo-disclaimer">An interactive illustration — no real messages are sent.</p>
+      <section className="feature-section content-width" id="features" aria-labelledby="features-title">
+        <h2 id="features-title">Leave it with Ollie</h2><p className="section-note">Ask in Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam or English, including mixed speech.</p>
+        <div className="feature-grid">{features.map((feature, index) => <button key={feature.title} className={"feature-card " + feature.color} onClick={() => setDetail(index)}>
+          <h3>{feature.title}</h3><span className="feature-subtitle">{feature.subtitle}</span>
+          <div className="feature-art" aria-hidden="true"><feature.icon size={65} strokeWidth={1.35}/></div>
+        </button>)}</div>
       </section>
-      <section className="download-section content-width"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><a className="pill-button" href={releaseUrl} target="_blank" rel="noreferrer"><Smartphone size={18}/> Download APK <span>(Free & Open Source)</span><ArrowRight size={18}/></a><p className="install-tip">Open-source APK (not on Play Store yet): tap More details → Install anyway.<br/>On Android 13+, if Accessibility says Restricted Setting, open App Info → ⋮ → Allow restricted settings once.</p><span className="download-note">Made for Android. Made for you.</span></section>
-      <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>{[{ q: "What is Ollie?", a: "Ollie is an open-source, voice-first Android helper designed to make everyday tasks easier in Indian languages." }, { q: "Will Ollie act without asking me?", a: "You're in charge. Ollie asks for your confirmation before sending messages, submitting forms, making payments, using a verification code, or deleting something." }, { q: "Where can I get the Android app?", a: "Download the latest APK from Ollie's GitHub Releases page. The APK build is produced by GitHub Actions." }].map((item) => <details key={item.q}><summary>{item.q}<span>+</span></summary><p>{item.a}</p></details>)}</section>
+      <PhoneDemo/>
+      <section className="safety-section content-width" id="safety">
+        <div className="safety-card"><ShieldCheck size={43} strokeWidth={1.5}/><div><h2>You stay in control</h2>
+          <p>Ollie asks before sensitive actions. Review the details of a message or payment yourself, and stop a task whenever you need to.</p>
+          <a className="text-link" href="/accessibility-disclosure">Read the accessibility disclosure <ArrowRight size={15}/></a>
+        </div></div>
+      </section>
+      <section className="download-section content-width" id="install"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><DownloadLink/><InstallGuide/>
+        <h3>Install and start in 3 steps</h3>
+        <ol className="install-steps">{installSteps.map((step) => <li key={step.name}><strong>{step.name}</strong><p>{step.text}</p></li>)}</ol>
+      </section>
+      <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>
+        {faqs.map(([question, answer]) => <details key={question}><summary>{question}<span aria-hidden="true">+</span></summary><p>{answer}</p></details>)}
+      </section>
     </main>
-    <footer><a className="footer-brand" href="#home"><img src={mascot.url} alt=""/>Ollie</a><p>Built with Sarvam AI <span>·</span> MIT License <span>·</span> <a href={repositoryUrl} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a></p><nav className="policy-links" aria-label="Policies"><button onClick={() => setPolicy("privacy")}>Privacy policy</button><button onClick={() => setPolicy("terms")}>Terms & conditions</button></nav><span className="footer-love">A little less to do. A little more you.</span>{ready && <button className="motion-control" aria-label={paused ? "Play animations" : "Pause animations"} onClick={() => setPaused(!paused)}>{paused ? <Play size={13}/> : <Pause size={13}/>} Motion {paused ? "off" : "on"}</button>}</footer>
-    <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}><DialogContent className="ollie-dialog"><img className="dialog-mascot" src={mascot.url} alt="Ollie"/><DialogTitle>{detail !== null ? features[detail]?.title : "Meet Ollie"}</DialogTitle><DialogDescription>{detail !== null ? features[detail]?.detail : ""}</DialogDescription><a className="pill-button" href="#try-ollie" onClick={() => setDetail(null)}>Try the demo <ArrowRight size={17}/></a></DialogContent></Dialog>
-    <Dialog open={policy !== null} onOpenChange={(open) => { if (!open) setPolicy(null); }}><DialogContent className="ollie-dialog policy-dialog"><DialogTitle>{policy ? policyCopy[policy].title : "Ollie policies"}</DialogTitle><DialogDescription>{policy ? policyCopy[policy].text : ""}</DialogDescription><a href={repositoryUrl} target="_blank" rel="noreferrer">Read the full open-source project <ArrowUpRight size={14}/></a></DialogContent></Dialog>
+    <SiteFooter/>
+    <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}>
+      <DialogContent className="ollie-dialog"><img className="dialog-mascot" src={plushUrl} alt=""/>
+        <DialogTitle>{detail !== null ? features[detail]?.title : "Meet Ollie"}</DialogTitle>
+        <DialogDescription>{detail !== null ? features[detail]?.detail : ""}</DialogDescription>
+        <a className="pill-button" href="#try-ollie" onClick={() => setDetail(null)}>Try the demo <ArrowRight size={17}/></a>
+      </DialogContent>
+    </Dialog>
   </div>;
+}
+
+function CloudDecoration() {
+  return <svg className="cloud cloud-one" viewBox="0 0 130 65" fill="none" aria-hidden="true">
+    <path d="M8 50C0 36 16 26 28 30C25 9 49 4 61 20C74-3 105 5 105 31C124 23 136 48 119 52Z"/>
+    <path d="M20 54h87M34 60h49"/>
+  </svg>;
 }

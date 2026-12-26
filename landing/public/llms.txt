@@ -1,0 +1,27 @@
+# Ollie
+
+> Ollie is an open-source, voice-first Android helper for everyday phone tasks in Indian languages.
+
+Ollie is an Android voice companion for India. It can help parents, elders and other smartphone users open apps, find information on visible screens and understand selected documents. Internet access and the relevant Android permissions are needed. Some apps and protected screens limit accessibility control.
+
+## Capabilities
+
+- Automatic language detection for supported speech, including Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam and English. Hinglish can be handled as code-mixed speech.
+- Cross-app voice help through Android Accessibility, when you explicitly request a task.
+- Scan & Explain for selected bills, forms, prescriptions, images and PDFs. Check important details against the original.
+- Ask “Show Me” for guidance or ask Ollie to perform a requested step. Sensitive actions such as sending messages, payments, form submission and deletion are designed to require confirmation.
+- The confirmation flow helps you review sensitive actions. Ollie cannot guarantee that a message or payment is safe.
+
+## How it works
+
+The backend uses Sarvam AI Saaras v4 for speech recognition, Sarvam 105B for planning, Bulbul v4-flash for spoken replies and Sarvam Document AI for selected documents.
+
+## Links
+
+- [Official website](https://ollie.nikhilraikwar.me/)
+- [Download the latest Android APK](https://github.com/NikhilRaikwar/ollie/releases/latest)
+- [Source repository](https://github.com/NikhilRaikwar/ollie)
+- [Privacy policy](https://ollie.nikhilraikwar.me/privacy)
+- [Terms and conditions](https://ollie.nikhilraikwar.me/terms)
+- [Data policy](https://ollie.nikhilraikwar.me/data-policy)
+- [Accessibility disclosure](https://ollie.nikhilraikwar.me/accessibility-disclosure)

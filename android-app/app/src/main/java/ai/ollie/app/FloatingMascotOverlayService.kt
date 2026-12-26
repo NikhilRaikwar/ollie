@@ -51,6 +51,7 @@ class FloatingMascotOverlayService : Service() {
     private var recordingFile: File? = null
     private var audioPlayer: MediaPlayer? = null
     private var speakingAnimator: ObjectAnimator? = null
+    private var floatAnimator: ObjectAnimator? = null
     private var confirmationView: LinearLayout? = null
     private var pendingAction: JSONObject? = null
     private var currentGoal: String = ""
@@ -109,6 +110,7 @@ class FloatingMascotOverlayService : Service() {
         handler.removeCallbacks(longPressAction)
         stopRecorder(delete = true)
         stopAudio()
+        floatAnimator?.cancel()
         dismissTarget?.let { runCatching { windowManager?.removeView(it) } }
         confirmationView?.let { runCatching { windowManager?.removeView(it) } }
         root?.let { runCatching { windowManager?.removeView(it) } }
@@ -142,9 +144,7 @@ class FloatingMascotOverlayService : Service() {
             contentDescription = "Tap Ollie to speak. Long press for screen actions."
             isClickable = true
         }
-        val image = ImageView(this).apply {
-            setImageResource(R.drawable.ollie_plush)
-            contentDescription = "Ollie"
+        val image = AnimatedOllieView(this).apply {
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         button.addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
@@ -157,7 +157,7 @@ class FloatingMascotOverlayService : Service() {
             visibility = View.GONE
         }
         button.addView(label, FrameLayout.LayoutParams(dp(68), dp(20), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-        ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, -dp(2).toFloat(), dp(2).toFloat()).apply {
+        floatAnimator = ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, -dp(2).toFloat(), dp(2).toFloat()).apply {
             duration = 1750
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
@@ -678,6 +678,18 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun setState(value: String) {
+        val mascot = bubble?.getChildAt(0) as? AnimatedOllieView
+        mascot?.expression = when {
+            speaking -> "speaking"
+            value == "Listening…" -> "listening"
+            value == "Thinking…" || value == "Waking Ollie up…" -> "thinking"
+            else -> "idle"
+        }
+        bubble?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xFFF7FCFF.toInt())
+            setStroke(dp(if (mascot?.expression == "listening") 3 else 2), if (mascot?.expression == "listening") 0xFF38BDF8.toInt() else 0xFF81C8EA.toInt())
+        }
         stateLabel?.text = value
         stateLabel?.visibility = View.VISIBLE
         handler.postDelayed({ if (stateLabel?.text == value && value !in setOf("Listening…", "Thinking…", "Your choice", "Speaking…")) stateLabel?.visibility = View.GONE }, 2_500)

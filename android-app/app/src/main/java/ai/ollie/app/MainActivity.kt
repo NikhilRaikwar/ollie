@@ -311,7 +311,10 @@ private fun HomeScreen(
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = CircleShape, color = SoftBlue, modifier = Modifier.size(58.dp)) {
-                androidx.compose.foundation.Image(painter = androidx.compose.ui.res.painterResource(R.drawable.ollie_plush), contentDescription = "Ollie mascot", modifier = Modifier.padding(6.dp).graphicsLayer { translationY = float.dp.toPx(); rotationZ = tilt })
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { AnimatedOllieView(it) },
+                    modifier = Modifier.padding(6.dp).graphicsLayer { translationY = float.dp.toPx(); rotationZ = tilt },
+                )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

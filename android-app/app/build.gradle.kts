@@ -1,18 +1,16 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val localProperties = Properties().apply {
-    val localPropertiesFile = rootProject.file("local.properties")
-    if (localPropertiesFile.isFile) localPropertiesFile.inputStream().use { load(it) }
-}
-val configuredBackendUrl = providers.gradleProperty("ollieBackendBaseUrl")
-    .orElse(localProperties.getProperty("ollieBackendBaseUrl", "https://ollie-backend-7bou.onrender.com"))
-    .get()
+val productionBackendUrl = "https://ollie-backend-7bou.onrender.com"
+val releaseKeystore = rootProject.file("app/ollie-release.jks")
+val releaseStorePassword = providers.environmentVariable("OLLIE_KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("OLLIE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("OLLIE_KEY_PASSWORD").orNull
+val releaseSigningAvailable = releaseKeystore.isFile && !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() && !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "ai.ollie.app"
@@ -22,9 +20,9 @@ android {
         applicationId = "ai.ollie.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
-        buildConfigField("String", "BACKEND_BASE_URL", "\"$configuredBackendUrl\"")
+        versionCode = 2
+        versionName = "0.2.0"
+        buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$productionBackendUrl\"")
     }
 
     buildFeatures {
@@ -40,6 +38,25 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    signingConfigs {
+        create("release") {
+            if (releaseSigningAvailable) {
+                storeFile = releaseKeystore
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            if (releaseSigningAvailable) signingConfig = signingConfigs.getByName("release")
+        }
+    }
 }
 
 dependencies {
@@ -52,5 +69,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

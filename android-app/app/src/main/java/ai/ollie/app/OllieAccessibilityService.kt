@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -53,6 +54,30 @@ class OllieAccessibilityService : AccessibilityService() {
             return true
         }
 
+        if (action == "open_url") {
+            val rawUrl = plan.optString("url").trim()
+            if (rawUrl.isBlank() || rawUrl == "null") return false
+            val normalized = if (rawUrl.startsWith("https://", true) || rawUrl.startsWith("http://", true)) rawUrl else "https://$rawUrl"
+            val requestedPackage = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" }
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(normalized)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (requestedPackage != null && packageManager.getLaunchIntentForPackage(requestedPackage) != null) intent.setPackage(requestedPackage)
+            startActivity(intent)
+            return true
+        }
+
+        if (action == "search_youtube" || action == "web_search") {
+            val query = plan.optString("query").trim()
+            if (query.isBlank() || query == "null") return false
+            val encoded = Uri.encode(query)
+            val url = if (action == "search_youtube") "https://www.youtube.com/results?search_query=$encoded" else "https://www.google.com/search?q=$encoded"
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (action == "search_youtube" && packageManager.getLaunchIntentForPackage("com.google.android.youtube") != null) {
+                intent.setPackage("com.google.android.youtube")
+            }
+            startActivity(intent)
+            return true
+        }
+
         // Always read the live root after a confirmation sheet closes. Accessibility nodes
         // from an earlier snapshot may have gone stale while the user was deciding.
         val root = rootInActiveWindow ?: return false
@@ -66,10 +91,14 @@ class OllieAccessibilityService : AccessibilityService() {
                 val field = target ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 if (field?.isEditable != true) return false
                 val input = plan.optString("input_text").takeUnless { it == "null" } ?: return false
-                field?.performAction(
+                val changed = field?.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT,
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, input) },
                 ) ?: false
+                if (changed && plan.optBoolean("submit_search") && android.os.Build.VERSION.SDK_INT >= 30) {
+                    field?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+                }
+                changed
             }
             "scroll" -> {
                 val direction = plan.optString("direction")
@@ -138,7 +167,7 @@ class OllieAccessibilityService : AccessibilityService() {
             }?.first
     }
 
-    private fun resolveLauncherPackage(requested: String): String? {
+    fun resolveLauncherPackage(requested: String): String? {
         val raw = requested.trim()
         if (raw.matches(Regex("(?:com|org)\\.[A-Za-z0-9_.]+"))) {
             return packageManager.getLaunchIntentForPackage(raw)?.let { raw }
@@ -153,6 +182,10 @@ class OllieAccessibilityService : AccessibilityService() {
             "calculator" to setOf("calculator", "calc"),
             "camera" to setOf("camera", "photo camera"),
             "phone" to setOf("phone", "dialer", "telephone"),
+            "files" to setOf("files", "file manager", "my files", "google files", "vivo file manager", "documents"),
+            "gallery" to setOf("gallery", "photos", "google photos"),
+            "messages" to setOf("messages", "messaging", "sms"),
+            "digilocker" to setOf("digilocker", "digi locker"),
         )
         val target = aliases.entries.firstOrNull { (_, names) -> names.any { normalized == it || normalized.contains(it) } }?.key ?: normalized
         val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
@@ -167,8 +200,33 @@ class OllieAccessibilityService : AccessibilityService() {
                 (target == "chrome" && packageName in setOf("com.android.chrome", "com.chrome.beta")) ||
                 (target == "calculator" && packageName.contains("calculator", true)) ||
                 (target == "camera" && packageName.contains("camera", true)) ||
-                (target == "phone" && (packageName.contains("dialer", true) || packageName.contains("phone", true)))
+                (target == "phone" && (packageName.contains("dialer", true) || packageName.contains("phone", true))) ||
+                (target == "files" && (packageName.contains("documentsui", true) || packageName.contains("file", true))) ||
+                (target == "gallery" && (packageName.contains("gallery", true) || packageName.contains("photos", true))) ||
+                (target == "messages" && (packageName.contains("messaging", true) || packageName.contains("messages", true))) ||
+                (target == "digilocker" && packageName.contains("digilocker", true))
         }?.activityInfo?.packageName
+    }
+
+    /** On YouTube search results, tap the first actual video item from a fresh window snapshot. */
+    fun tapFirstYoutubeResult(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, String>>()
+        while (queue.isNotEmpty() && candidates.size < 60) {
+            val node = queue.removeFirst()
+            val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).joinToString(" ").trim()
+            val lower = text.lowercase(java.util.Locale.ROOT)
+            val bounds = Rect().also(node::getBoundsInScreen)
+            val looksLikeVideo = text.length > 12 && !lower.startsWith("shorts") && !lower.contains("filter") &&
+                !lower.contains("sponsored") && !lower.contains("advertisement") && !lower.contains("subscribe") &&
+                bounds.height() > 55 && (node.isClickable || node.parent?.isClickable == true)
+            if (looksLikeVideo) candidates += node to text
+            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
+        }
+        // The first visible clickable title/card is deterministic; there is no blind scroll fallback.
+        return candidates.firstOrNull()?.first?.let(::clickTarget) ?: false
     }
 
     private fun normalizeLabel(value: String): String = value.lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()

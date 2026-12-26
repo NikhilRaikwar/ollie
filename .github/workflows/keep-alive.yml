@@ -1,0 +1,16 @@
+name: Keep Render backend warm
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Ollie health
+        run: curl -fsS --max-time 60 https://ollie-backend-7bou.onrender.com/health

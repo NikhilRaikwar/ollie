@@ -2,19 +2,29 @@ package ai.ollie.app
 
 import android.os.Handler
 import android.os.Looper
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
-import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object BackendClient {
     private val executor = Executors.newCachedThreadPool()
     private val mainThread = Handler(Looper.getMainLooper())
     private val utf8 = StandardCharsets.UTF_8
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
 
     fun health(baseUrl: String, callback: (Result<JSONObject>) -> Unit) = async(callback) {
         requestJson("GET", "$baseUrl/health")
@@ -49,8 +59,9 @@ object BackendClient {
         currentPackage: String?,
         uiNodes: JSONArray,
         stepHistory: JSONArray,
+        onRetry: () -> Unit = {},
         callback: (Result<JSONObject>) -> Unit,
-    ) = async(callback) {
+    ) = async(callback, onRetry) {
         multipart(
             "$baseUrl/api/voice-step",
             fields = mapOf(
@@ -71,11 +82,12 @@ object BackendClient {
         mimeType: String,
         bytes: ByteArray,
         languageCode: String,
+        focus: String,
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback) {
         multipart(
             "$baseUrl/api/doc",
-            fields = mapOf("language_code" to languageCode),
+            fields = mapOf("language_code" to languageCode, "focus" to focus),
             fileName = fileName,
             mimeType = mimeType,
             bytes = bytes,
@@ -83,28 +95,21 @@ object BackendClient {
     }
 
     fun synthesize(baseUrl: String, text: String, languageCode: String, callback: (Result<ByteArray>) -> Unit) = async(callback) {
-        val connection = open("$baseUrl/api/tts", "POST").apply {
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            doOutput = true
-        }
-        connection.outputStream.use {
-            it.write(JSONObject().put("text", text).put("language_code", languageCode).toString().toByteArray(utf8))
-        }
-        readBytes(connection)
+        val body = JSONObject().put("text", text).put("language_code", languageCode)
+            .toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val request = Request.Builder().url("$baseUrl/api/tts").post(body).build()
+        execute(request)
     }
 
     private fun postJson(url: String, body: JSONObject): JSONObject {
-        val connection = open(url, "POST").apply {
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            doOutput = true
-        }
-        connection.outputStream.use { it.write(body.toString().toByteArray(utf8)) }
-        return readJson(connection)
+        val requestBody = body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        return requestJson("POST", url, requestBody)
     }
 
-    private fun requestJson(method: String, url: String): JSONObject {
-        val connection = open(url, method)
-        return readJson(connection)
+    private fun requestJson(method: String, url: String, body: okhttp3.RequestBody? = null): JSONObject {
+        val builder = Request.Builder().url(url)
+        if (method == "POST") builder.post(body ?: ByteArray(0).toRequestBody(null)) else builder.get()
+        return JSONObject(execute(builder.build()).toString(utf8))
     }
 
     private fun multipart(
@@ -114,53 +119,41 @@ object BackendClient {
         mimeType: String,
         bytes: ByteArray,
     ): JSONObject {
-        val boundary = "Ollie${UUID.randomUUID()}"
-        val connection = open(url, "POST").apply {
-            doOutput = true
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            setRequestProperty("Accept", "application/json")
-        }
-        connection.outputStream.use { output ->
-            fun text(value: String) = output.write(value.toByteArray(utf8))
-            fields.forEach { (name, value) ->
-                text("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .apply {
+                fields.forEach { (name, value) -> addFormDataPart(name, value) }
+                addFormDataPart("file", fileName, bytes.toRequestBody(mimeType.toMediaType()))
             }
-            val safeName = fileName.replace("\"", "")
-            text("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\nContent-Type: $mimeType\r\n\r\n")
-            output.write(bytes)
-            text("\r\n--$boundary--\r\n")
-        }
-        return readJson(connection)
+            .build()
+        return JSONObject(execute(Request.Builder().url(url).post(body).build()).toString(utf8))
     }
 
-    private fun open(url: String, method: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-        requestMethod = method
-        connectTimeout = 10_000
-        readTimeout = 180_000
-        useCaches = false
+    private fun execute(request: Request): ByteArray = http.newCall(request).execute().use { response ->
+        val bytes = response.body?.bytes() ?: ByteArray(0)
+        if (!response.isSuccessful) throw BackendHttpException(response.code)
+        bytes
     }
 
-    private fun readJson(connection: HttpURLConnection): JSONObject {
-        val bytes = readBytes(connection)
-        return JSONObject(bytes.toString(utf8))
-    }
+    private class BackendHttpException(val status: Int) : IOException("Backend returned HTTP $status")
 
-    private fun readBytes(connection: HttpURLConnection): ByteArray {
-        try {
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val output = ByteArrayOutputStream()
-            stream?.use { input -> input.copyTo(output) }
-            check(status in 200..299) { "Ollie backend returned HTTP $status" }
-            return output.toByteArray()
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun <T> async(callback: (Result<T>) -> Unit, work: () -> T) {
+    private fun <T> async(
+        callback: (Result<T>) -> Unit,
+        onRetry: () -> Unit = {},
+        work: () -> T,
+    ) {
         executor.execute {
-            val result = runCatching(work)
+            val result = runCatching {
+                try {
+                    work()
+                } catch (error: Exception) {
+                    val shouldRetry = error is SocketTimeoutException || (error is BackendHttpException && error.status in setOf(502, 503))
+                    if (!shouldRetry) throw error
+                    onRetry()
+                    Thread.sleep(2_000)
+                    work()
+                }
+            }
             mainThread.post { callback(result) }
         }
     }

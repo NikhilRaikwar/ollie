@@ -7,6 +7,17 @@ const plush = { url: "/assets/ollie-plush.png" };
 const meadow = { url: "/assets/ollie-meadow.png" };
 const repositoryUrl = "https://github.com/NikhilRaikwar/ollie";
 const releaseUrl = "https://github.com/NikhilRaikwar/ollie/releases/latest";
+type PolicyPage = "privacy" | "terms";
+const policyCopy: Record<PolicyPage, { title: string; text: string }> = {
+  privacy: {
+    title: "Privacy policy",
+    text: "Ollie records a short voice request only after you tap the floating Ollie bubble. It sends the recording over HTTPS to the Ollie backend for Saaras transcription, planning with Sarvam 105B, and a Bulbul spoken reply. When you ask for help inside another app, Ollie can send a compact snapshot of visible screen controls. Password and OTP fields are redacted when Android exposes those labels. Selected scans are sent to Sarvam Document AI; Sarvam keeps uploaded documents and results for 45 days by default. Ollie has no ads, does not sell personal data, and keeps recent activity titles on your device where you can clear them.",
+  },
+  terms: {
+    title: "Terms and conditions",
+    text: "Ollie is open-source software under the MIT License and is provided without warranty. You remain in control: review each screen and confirmation before messages or posts are sent, payments are made, forms are submitted, verification codes are entered, or data is deleted. Ollie is a general helper, not legal, medical, or financial advice. Use it lawfully on devices and accounts you are allowed to access.",
+  },
+};
 
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
@@ -57,6 +68,7 @@ function Index() {
   const [demoState, setDemoState] = useState("confirm");
   const [demoResult, setDemoResult] = useState("");
   const [detail, setDetail] = useState<number | null>(null);
+  const [policy, setPolicy] = useState<PolicyPage | null>(null);
   useEffect(() => { setReady(true); setPaused(window.matchMedia("(prefers-reduced-motion: reduce)").matches); }, []);
   async function confirmDemo() {
     const apiUrl = import.meta.env["VITE_API_URL"]?.replace(/\/$/, "");
@@ -131,10 +143,11 @@ function Index() {
           <div className="language-tabs" role="group" aria-label="Demo language">{languages.map((l) => <button key={l} aria-pressed={language === l} onClick={() => { setLanguage(l); setDemoState("confirm"); setDemoResult(""); }}><Volume2 size={17}/>{l}</button>)}</div>
         </div><p className="demo-disclaimer">An interactive illustration — no real messages are sent.</p>
       </section>
-      <section className="download-section content-width"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><a className="pill-button" href={releaseUrl} target="_blank" rel="noreferrer"><Smartphone size={18}/> Download APK <span>(Free & Open Source)</span><ArrowRight size={18}/></a><span className="download-note">Made for Android. Made for you.</span></section>
+      <section className="download-section content-width"><h2>Download Ollie for Android</h2><p>Your phone. Your language. Your little helper.</p><a className="pill-button" href={releaseUrl} target="_blank" rel="noreferrer"><Smartphone size={18}/> Download APK <span>(Free & Open Source)</span><ArrowRight size={18}/></a><p className="install-tip">Open-source APK (not on Play Store yet): tap More details → Install anyway.<br/>On Android 13+, if Accessibility says Restricted Setting, open App Info → ⋮ → Allow restricted settings once.</p><span className="download-note">Made for Android. Made for you.</span></section>
       <section className="faq-section content-width" id="faq"><h2>A little more about Ollie</h2>{[{ q: "What is Ollie?", a: "Ollie is an open-source, voice-first Android helper designed to make everyday tasks easier in Indian languages." }, { q: "Will Ollie act without asking me?", a: "You're in charge. Ollie asks for your confirmation before sending messages, submitting forms, making payments, using a verification code, or deleting something." }, { q: "Where can I get the Android app?", a: "Download the latest APK from Ollie's GitHub Releases page. The APK build is produced by GitHub Actions." }].map((item) => <details key={item.q}><summary>{item.q}<span>+</span></summary><p>{item.a}</p></details>)}</section>
     </main>
-    <footer><a className="footer-brand" href="#home"><img src={mascot.url} alt=""/>Ollie</a><p>Built with Sarvam AI <span>·</span> MIT License <span>·</span> <a href={repositoryUrl} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a></p><span className="footer-love">A little less to do. A little more you.</span>{ready && <button className="motion-control" aria-label={paused ? "Play animations" : "Pause animations"} onClick={() => setPaused(!paused)}>{paused ? <Play size={13}/> : <Pause size={13}/>} Motion {paused ? "off" : "on"}</button>}</footer>
+    <footer><a className="footer-brand" href="#home"><img src={mascot.url} alt=""/>Ollie</a><p>Built with Sarvam AI <span>·</span> MIT License <span>·</span> <a href={repositoryUrl} target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={13}/></a></p><nav className="policy-links" aria-label="Policies"><button onClick={() => setPolicy("privacy")}>Privacy policy</button><button onClick={() => setPolicy("terms")}>Terms & conditions</button></nav><span className="footer-love">A little less to do. A little more you.</span>{ready && <button className="motion-control" aria-label={paused ? "Play animations" : "Pause animations"} onClick={() => setPaused(!paused)}>{paused ? <Play size={13}/> : <Pause size={13}/>} Motion {paused ? "off" : "on"}</button>}</footer>
     <Dialog open={detail !== null} onOpenChange={(open) => { if (!open) setDetail(null); }}><DialogContent className="ollie-dialog"><img className="dialog-mascot" src={mascot.url} alt="Ollie"/><DialogTitle>{detail !== null ? features[detail]?.title : "Meet Ollie"}</DialogTitle><DialogDescription>{detail !== null ? features[detail]?.detail : ""}</DialogDescription><a className="pill-button" href="#try-ollie" onClick={() => setDetail(null)}>Try the demo <ArrowRight size={17}/></a></DialogContent></Dialog>
+    <Dialog open={policy !== null} onOpenChange={(open) => { if (!open) setPolicy(null); }}><DialogContent className="ollie-dialog policy-dialog"><DialogTitle>{policy ? policyCopy[policy].title : "Ollie policies"}</DialogTitle><DialogDescription>{policy ? policyCopy[policy].text : ""}</DialogDescription><a href={repositoryUrl} target="_blank" rel="noreferrer">Read the full open-source project <ArrowUpRight size={14}/></a></DialogContent></Dialog>
   </div>;
 }

@@ -28,6 +28,7 @@ STT_MODE = os.getenv("SARVAM_STT_MODE", "codemix")
 LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
 TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash")
 TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh_enhi_ads") or "shubh_enhi_ads"
+TTS_LANGUAGES = {"bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"}
 DEFAULT_LANGUAGE = os.getenv("OLLIE_DEFAULT_LANGUAGE", "hi-IN")
 API_BASE_URL = os.getenv("SARVAM_API_BASE_URL", "https://api.sarvam.ai")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -51,6 +52,9 @@ class NextAction(str, Enum):
     TYPE = "type"
     SCROLL = "scroll"
     OPEN_APP = "open_app"
+    OPEN_URL = "open_url"
+    SEARCH_YOUTUBE = "search_youtube"
+    WEB_SEARCH = "web_search"
     ASK_CONFIRMATION = "ask_confirmation"
     DONE = "done"
 
@@ -90,6 +94,10 @@ class PlannedAction(BaseModel):
     input_text: str | None = None
     direction: str | None = None
     package_name: str | None = None
+    url: str | None = None
+    query: str | None = None
+    auto_play_first: bool = False
+    submit_search: bool = False
     requires_confirmation: bool = False
     spoken_reply: str
     reasoning_short: str
@@ -158,13 +166,17 @@ PLAN_JSON_SCHEMA = {
         "input_text": {"type": ["string", "null"]},
         "direction": {"type": ["string", "null"], "enum": ["up", "down", "left", "right", None]},
         "package_name": {"type": ["string", "null"]},
+        "url": {"type": ["string", "null"]},
+        "query": {"type": ["string", "null"]},
+        "auto_play_first": {"type": "boolean"},
+        "submit_search": {"type": "boolean"},
         "requires_confirmation": {"type": "boolean"},
         "spoken_reply": {"type": "string"},
         "reasoning_short": {"type": "string"},
     },
     "required": [
         "action", "target_node_id", "target_text", "target_bounds", "input_text", "direction",
-        "package_name", "requires_confirmation", "spoken_reply", "reasoning_short",
+        "package_name", "url", "query", "auto_play_first", "submit_search", "requires_confirmation", "spoken_reply", "reasoning_short",
     ],
 }
 
@@ -178,8 +190,9 @@ DOC_JSON_SCHEMA = {
         "key_points": {"type": "array", "items": {"type": "string"}},
         "suggested_next_step": {"type": "string"},
         "spoken_summary": {"type": "string"},
+        "language_code": {"type": "string"},
     },
-    "required": ["summary", "due_date", "amount", "key_points", "suggested_next_step", "spoken_summary"],
+    "required": ["summary", "due_date", "amount", "key_points", "suggested_next_step", "spoken_summary", "language_code"],
 }
 
 
@@ -241,7 +254,10 @@ def _explicit_app_name(goal: str) -> str | None:
         name = re.sub(r"\s+app$", "", english.group(1).strip(), flags=re.IGNORECASE).strip()
         return name or None
 
-    known_apps = ("YouTube", "WhatsApp", "Instagram", "Settings", "Chrome", "Calculator", "Camera", "Phone")
+    known_apps = (
+        "YouTube", "WhatsApp", "Instagram", "Settings", "Chrome", "Calculator", "Camera", "Phone",
+        "Messages", "DigiLocker", "Gallery", "Photos", "Files", "My Files", "Google Files", "Vivo File Manager",
+    )
     lower_goal = goal.lower()
     launch_word = re.search(r"(?:khol do|kholo|kholna|chalao|खोल दो|खोलो|खोल|திற|తెరువు|ತೆರೆ|کھولو)\s*[.!?]*\s*$", lower_goal)
     if not launch_word:
@@ -249,6 +265,132 @@ def _explicit_app_name(goal: str) -> str | None:
     for app_name in known_apps:
         if app_name.lower() in lower_goal:
             return app_name
+    return None
+
+
+def _explicit_url(goal: str) -> tuple[str, str | None] | None:
+    if _is_explanatory_question(goal):
+        return None
+    domain = re.search(r"(?:https?://)?(?:www\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?(?:/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?", goal)
+    if not domain:
+        return None
+    if not re.search(r"\b(open|visit|go to|browse|karo|kholo|jao|kholo)\b|खोल|जाओ|देखो|பார்|తెరువు|திற", goal, re.IGNORECASE):
+        return None
+    url = domain.group(0).rstrip(".,!?)").strip()
+    if not url.lower().startswith(("https://", "http://")):
+        url = "https://" + url
+    try:
+        parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(url)
+    except Exception:
+        return None
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    package = "com.android.chrome" if re.search(r"\bchrome\b", goal, re.IGNORECASE) else None
+    return url, package
+
+
+def _youtube_query(goal: str) -> tuple[str, bool] | None:
+    if not re.search(r"youtube|यूट्यूब", goal, re.IGNORECASE):
+        return None
+    if not re.search(r"search|find|look for|dhundh|dhoondh|खोज|ढूंढ|தேடு|వెతుకు", goal, re.IGNORECASE):
+        return None
+    patterns = (
+        r"(?:youtube|यूट्यूब).*?\b(?:par|pe|on|for)\s+(.+?)\s+(?:search|find|dhundh|dhoondh)",
+        r"(?:search|find)\s+(?:for\s+)?(?:on\s+)?(?:youtube|यूट्यूब)\s+(.+)$",
+    )
+    query = None
+    for pattern in patterns:
+        match = re.search(pattern, goal, re.IGNORECASE)
+        if match:
+            query = match.group(1).strip(" .,!?।")
+            break
+    if not query:
+        return None
+    auto_play = bool(re.search(r"play|start|lagao|chalao|चलाओ|लगाओ|चलाइए", goal, re.IGNORECASE))
+    return query[:180], auto_play
+
+
+def _web_search_query(goal: str) -> str | None:
+    if not re.search(r"google|web search|search online|google pe|google par", goal, re.IGNORECASE):
+        return None
+    patterns = (
+        r"(?:google|web)\s+(?:pe|par|search|for)\s+(.+)$",
+        r"(?:search|find)\s+(?:the web|online|google)?\s*(?:for)?\s+(.+)$",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, goal, re.IGNORECASE)
+        if match:
+            query = match.group(1).strip(" .,!?।")
+            if query and not re.fullmatch(r"(?:google|web|online)", query, re.IGNORECASE):
+                return query[:180]
+    return None
+
+
+def _file_search_request(goal: str, current_package: str | None) -> str | None:
+    if not re.search(r"\b(find|search|look for|dhundh|dhoondh|khoj|ढूंढ|खोज|खोजो|தேடு|వెతుకు)\b|ढूंढ|खोज", goal, re.IGNORECASE):
+        return None
+    if not re.search(r"aadhaar|aadhar|आधार|pan card|passport|document|file|bill|prescription|दस्तावेज", goal, re.IGNORECASE):
+        return None
+    if current_package and re.search(r"files|filemanager|documentsui|documentui", current_package, re.IGNORECASE):
+        return None
+    return "Files"
+
+
+def _deterministic_safe_action(
+    goal: str,
+    language_code: str,
+    language_style: str,
+    current_package: str | None,
+) -> PlannedAction | None:
+    def localized(kind: str, value: str) -> str:
+        phrases = {
+            "en-IN": ("Opening {}.", "Searching YouTube for {}.", "Searching the web for {}."),
+            "hi-IN": ("{} खोल रहा हूँ।", "YouTube पर {} खोज रहा हूँ।", "वेब पर {} खोज रहा हूँ।"),
+            "bn-IN": ("{} খুলছি।", "YouTube-এ {} খুঁজছি।", "ওয়েবে {} খুঁজছি।"),
+            "gu-IN": ("{} ખોલી રહ્યો છું.", "YouTube પર {} શોધી રહ્યો છું.", "વેબ પર {} શોધી રહ્યો છું."),
+            "kn-IN": ("{} ತೆರೆಯುತ್ತಿದ್ದೇನೆ.", "YouTube ನಲ್ಲಿ {} ಹುಡುಕುತ್ತಿದ್ದೇನೆ.", "ವೆಬ್‌ನಲ್ಲಿ {} ಹುಡುಕುತ್ತಿದ್ದೇನೆ."),
+            "ml-IN": ("{} തുറക്കുന്നു.", "YouTube ൽ {} തിരയുന്നു.", "വെബിൽ {} തിരയുന്നു."),
+            "mr-IN": ("{} उघडत आहे.", "YouTube वर {} शोधत आहे.", "वेबवर {} शोधत आहे."),
+            "od-IN": ("{} ଖୋଲୁଛି।", "YouTube ରେ {} ଖୋଜୁଛି।", "ୱେବରେ {} ଖୋଜୁଛି।"),
+            "pa-IN": ("{} ਖੋਲ੍ਹ ਰਿਹਾ ਹਾਂ।", "YouTube ਉੱਤੇ {} ਲੱਭ ਰਿਹਾ ਹਾਂ।", "ਵੈੱਬ ਉੱਤੇ {} ਲੱਭ ਰਿਹਾ ਹਾਂ।"),
+            "ta-IN": ("{} திறக்கிறேன்.", "YouTube இல் {} தேடுகிறேன்.", "இணையத்தில் {} தேடுகிறேன்."),
+            "te-IN": ("{} తెరుస్తున్నాను.", "YouTube లో {} వెతుకుతున్నాను.", "వెబ్‌లో {} వెతుకుతున్నాను."),
+        }
+        if language_code == "hi-IN" and language_style == "code_mixed":
+            return {"open": "{} khol raha hoon.", "youtube": "YouTube par {} search kar raha hoon.", "web": "Web par {} search kar raha hoon."}[kind].format(value)
+        return phrases.get(language_code, phrases["en-IN"])[{"open": 0, "youtube": 1, "web": 2}[kind]].format(value)
+
+    url_request = _explicit_url(goal)
+    if url_request:
+        url, package = url_request
+        reply = localized("open", url)
+        return PlannedAction(action=NextAction.OPEN_URL, url=url, package_name=package, requires_confirmation=False, spoken_reply=reply, reasoning_short="Safe URL navigation.")
+
+    youtube = _youtube_query(goal)
+    if youtube:
+        query, auto_play = youtube
+        reply = localized("youtube", query)
+        return PlannedAction(action=NextAction.SEARCH_YOUTUBE, query=query, auto_play_first=auto_play, package_name="com.google.android.youtube", requires_confirmation=False, spoken_reply=reply, reasoning_short="Safe YouTube search.")
+
+    web_query = _web_search_query(goal)
+    if web_query:
+        reply = localized("web", web_query)
+        return PlannedAction(action=NextAction.WEB_SEARCH, query=web_query, package_name="com.android.chrome", requires_confirmation=False, spoken_reply=reply, reasoning_short="Safe web search.")
+
+    file_app = _file_search_request(goal, current_package)
+    if file_app:
+        reply = localized("open", file_app)
+        return PlannedAction(action=NextAction.OPEN_APP, target_text=file_app, requires_confirmation=False, spoken_reply=reply, reasoning_short="Safe local file search.")
+
+    app_name = _explicit_app_name(goal)
+    if app_name:
+        return PlannedAction(
+            action=NextAction.OPEN_APP,
+            target_text=app_name,
+            requires_confirmation=False,
+            spoken_reply=_app_open_reply(app_name, language_code, language_style),
+            reasoning_short="Explicit safe app launch request.",
+        )
     return None
 
 
@@ -310,6 +452,7 @@ def _safe_plan(
     language_code: str = "en-IN",
     language_style: str = "natural",
     ui_nodes: list[Any] | dict[str, Any] | None = None,
+    step_history: list[Any] | None = None,
 ) -> PlannedAction:
     try:
         plan = PlannedAction.model_validate_json(content)
@@ -337,6 +480,21 @@ def _safe_plan(
         if re.search(r"\b(?:do you want me|would you like me|shall i)\b", plan.spoken_reply, re.IGNORECASE):
             plan.spoken_reply = _question_answer_fallback(language_code, language_style)
         return plan
+
+    deterministic = _deterministic_safe_action(goal, language_code, language_style, current_package)
+    if deterministic:
+        history = step_history or []
+        already_performed = any(isinstance(step, dict) and step.get("action") == deterministic.action.value for step in history)
+        if already_performed:
+            # A native navigation intent has already run. File searches continue
+            # through the visible Files controls instead of launching it again.
+            if deterministic.action == NextAction.OPEN_APP and _file_search_request(goal, None):
+                pass
+            else:
+                return PlannedAction(action=NextAction.DONE, requires_confirmation=False,
+                                     spoken_reply=deterministic.spoken_reply, reasoning_short="Requested navigation already completed.")
+        else:
+            return deterministic
 
     explicit_app_name = _explicit_app_name(goal)
     if explicit_app_name:
@@ -367,16 +525,58 @@ def _safe_plan(
             plan.reasoning_short = "Sensitive control held for explicit user confirmation."
             return plan
     if plan.action == NextAction.ASK_CONFIRMATION and SENSITIVE_ACTION.search(goal):
-        plan.requires_confirmation = False
+        plan.requires_confirmation = True
+        plan.spoken_reply = _sensitive_confirmation_text(language_code)
+        plan.reasoning_short = "Sensitive request needs explicit user confirmation."
         return plan
 
     # Safe navigation never gets gated by a sensitive word elsewhere in the goal.
-    if plan.action in {NextAction.OPEN_APP, NextAction.SCROLL, NextAction.DONE}:
+    if plan.action in {NextAction.OPEN_APP, NextAction.OPEN_URL, NextAction.SEARCH_YOUTUBE, NextAction.WEB_SEARCH, NextAction.DONE}:
+        explicit_safe_app_open = bool(
+            _explicit_app_name(goal)
+            or re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?(?:youtube|whatsapp|instagram|settings|chrome|calculator|camera|phone|messages|digilocker|gallery|photos|files)\b", goal, re.IGNORECASE)
+        )
+        if plan.action == NextAction.OPEN_APP and SENSITIVE_ACTION.search(goal) and not explicit_safe_app_open:
+            plan.action = NextAction.ASK_CONFIRMATION
+            plan.requires_confirmation = True
+            plan.spoken_reply = _sensitive_confirmation_text(language_code)
+            plan.reasoning_short = "Sensitive request held for explicit user confirmation."
+            return plan
         plan.requires_confirmation = False
         if plan.action == NextAction.OPEN_APP and not plan.package_name and not plan.target_text:
             plan.action = NextAction.ASK_CONFIRMATION
             plan.spoken_reply = "Which app would you like me to open?"
             plan.reasoning_short = "The requested app could not be identified."
+        return plan
+
+    if plan.action == NextAction.SCROLL:
+        history = step_history or []
+        previous_action = history[-1].get("action") if history and isinstance(history[-1], dict) else None
+        sensitive_navigation_goal = bool(
+            _explicit_url(goal)
+            or _youtube_query(goal)
+            or _web_search_query(goal)
+            or _explicit_app_name(goal)
+            or re.search(r"aadhaar|aadhar|आधार|\bfiles?\b|file manager", goal, re.IGNORECASE)
+        )
+        if previous_action == "scroll" or sensitive_navigation_goal:
+            plan.action = NextAction.DONE
+            plan.direction = None
+            plan.spoken_reply = _question_answer_fallback(language_code, language_style)
+            plan.reasoning_short = "Stopped repeated scrolling; gave the user a safe next step."
+            plan.requires_confirmation = False
+            return plan
+        plan.requires_confirmation = False
+        return plan
+
+    # If the request itself is sensitive but the current screen did not expose a
+    # matching control, keep the request behind an explicit confirmation gate.
+    # Safe navigation above remains immediate; this branch covers the actual
+    # send/pay/OTP/submit/delete operation even when the model's target is vague.
+    if SENSITIVE_ACTION.search(goal):
+        plan.requires_confirmation = True
+        plan.spoken_reply = _sensitive_confirmation_text(language_code)
+        plan.reasoning_short = "Sensitive request held for explicit user confirmation."
         return plan
 
     target_context = " ".join(filter(None, [plan.target_node_id, plan.target_text]))
@@ -411,9 +611,15 @@ def _transcribe(client: SarvamAI, audio: bytes, filename: str, mode: str, langua
         **({"language_code": language_code} if language_code else {}),
     )
     transcript = getattr(result, "transcript", "") or ""
-    if not transcript.strip():
-        raise HTTPException(status_code=422, detail="Saaras did not detect speech in this recording.")
-    return {"model": STT_MODEL, "transcript": transcript, "language_code": getattr(result, "language_code", language_code)}
+    normalized = re.sub(r"[^\w]+", "", transcript, flags=re.UNICODE).strip().lower()
+    noise_only = normalized in {"uh", "um", "hmm", "hmmm", "mmm", "noise", "अं", "हम्म"}
+    ignored = len(normalized) < 2 or noise_only
+    return {
+        "model": STT_MODEL,
+        "transcript": transcript,
+        "language_code": getattr(result, "language_code", language_code),
+        "ignored": ignored,
+    }
 
 
 def _synthesize(client: SarvamAI, text: str, language_code: str, speaker: str | None = None) -> bytes:
@@ -442,12 +648,17 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "You are Ollie, a cautious Android accessibility helper. Return exactly one object matching the supplied JSON schema. "
         "Use only node IDs, labels, and app packages present in the input. Never invent a target, package, or input. "
         "For open_app, use the app package from a launcher node when available; otherwise put the spoken app label in target_text and leave package_name null. "
-        "Do not execute actions. Safe open_app, scroll, non-destructive navigation, and done actions MUST have "
+        "Use open_url for a website, search_youtube for a YouTube search (set auto_play_first only if requested), and web_search for a Google/web search. "
+        "For a local file search, open Files first, then use the visible search control, type the requested filename, and set submit_search=true. "
+        "Do not execute actions. Safe open_app, open_url, search_youtube, web_search, scroll, non-destructive navigation, and done actions MUST have "
         "requires_confirmation=false and happen immediately. Set requires_confirmation=true ONLY for actually sending a "
         "message/post, paying/UPI/checkout, entering or submitting OTP/verification codes, submitting a form, or deleting data. "
         "If the user asks a how-to or information question, answer it directly with action=done and a helpful spoken_reply; "
         "never ask whether they want an explanation. Use action=ask_confirmation only to clarify genuinely missing information, "
-        "not as a confirmation gate for a safe step. Use the exact detected language code and requested style for spoken_reply. "
+        "not as a confirmation gate for a safe step. Never scroll to open an app, open a website, or search YouTube/Google. "
+        "Never return scroll twice in a row; after one scroll, tap a visible control, type, or explain the next step. "
+        "If an element is not visible or the app blocks accessibility (for example a locked folder or PIN screen), return done with clear step-by-step guidance in the user’s exact language. "
+        "Use the exact detected language code and requested style for spoken_reply. "
         "Keep reasoning_short brief. A normal next UI operation should be one action. "
         "For a sensitive operation that has a clear visible control, return that exact action with requires_confirmation=true."
     )
@@ -478,6 +689,7 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         request.language_code,
         request.language_style,
         request.ui_nodes,
+        request.step_history,
     )
 
 
@@ -557,7 +769,8 @@ def text_to_speech(request: TTSRequest) -> Response:
 @app.post("/api/doc", response_model=DocumentResponse)
 def explain_document(
     file: UploadFile = File(...),
-    language_code: str = Form(default=DEFAULT_LANGUAGE),
+    language_code: str = Form(default="auto"),
+    focus: str = Form(default="simple"),
 ) -> DocumentResponse:
     filename = Path(file.filename or "document.pdf").name
     content_type = file.content_type or "application/octet-stream"
@@ -568,10 +781,17 @@ def explain_document(
         raise HTTPException(status_code=413, detail="Document must be 10 MiB or smaller.")
     if not data:
         raise HTTPException(status_code=422, detail="The uploaded document is empty.")
+    if focus not in {"simple", "dates_amounts", "next_step", "read_aloud"}:
+        raise HTTPException(status_code=422, detail="Unsupported document explanation focus.")
+    if language_code != "auto" and language_code not in TTS_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Choose a supported Bulbul language or auto-detect.")
 
     try:
         client = sarvam_client()
-        job = client.doc_ai.parse(file=[(filename, io.BytesIO(data), content_type)], language=language_code, output_format="md")
+        parse_options = {"file": [(filename, io.BytesIO(data), content_type)], "output_format": "md"}
+        if language_code != "auto":
+            parse_options["language"] = language_code
+        job = client.doc_ai.parse(**parse_options)
         job_id = str(job.job_id)
         deadline = time.monotonic() + 150
         terminal = {"completed", "partially_completed", "failed", "rejected"}
@@ -602,18 +822,23 @@ def explain_document(
                 {
                     "role": "system",
                     "content": (
-                        "Explain a bill, form, or notice in plain, friendly language in the requested language. "
+                        "Explain a document of any everyday type in plain, friendly language. "
                         "Use only facts visible in the document. If a date or amount is absent or unclear, return null. "
-                        "Summarize any important deadline and a practical next step. Return concise structured fields."
+                        "If requested_language is auto, identify the document's dominant language and set language_code to its Bulbul-supported BCP-47 code. "
+                        "Otherwise use the requested language_code exactly. Return concise structured fields. "
+                        "Focus simple means explain the whole document simply; dates_amounts emphasizes dates, money, and deadlines; "
+                        "next_step emphasizes what the reader should do; read_aloud makes spoken_summary flow naturally when read aloud."
                     ),
                 },
-                {"role": "user", "content": json.dumps({"language_code": language_code, "document_markdown": extracted}, ensure_ascii=False)},
+                {"role": "user", "content": json.dumps({"requested_language": language_code, "focus": focus, "document_markdown": extracted}, ensure_ascii=False)},
             ],
             response_format={"type": "json_schema", "json_schema": {"name": "ollie_document_summary", "strict": True, "schema": DOC_JSON_SCHEMA}},
             max_tokens=1200,
         )
         summary = json.loads(_get_message_content(result))
-        parsed = DocumentResponse.model_validate({"model": LLM_MODEL, "language_code": language_code, "job_id": job_id, **summary})
+        if summary.get("language_code") not in TTS_LANGUAGES:
+            summary["language_code"] = language_code if language_code in TTS_LANGUAGES else "hi-IN"
+        parsed = DocumentResponse.model_validate({"model": LLM_MODEL, "job_id": job_id, **summary})
     except HTTPException:
         raise
     except Exception:
@@ -644,6 +869,8 @@ def voice_step(
             raise ValueError("UI snapshot and step history must be JSON arrays or objects")
         client = sarvam_client()
         transcript = _transcribe(client, audio, Path(file.filename or "audio.wav").name, STT_MODE, language_code or "unknown")
+        if transcript.get("ignored"):
+            return {"transcript": "", "language_code": transcript.get("language_code"), "ignored": True, "plan": None, "audio_base64_wav": ""}
         detected_language = transcript.get("language_code") or (language_code if language_code != "unknown" else DEFAULT_LANGUAGE)
         text = transcript["transcript"]
         has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))

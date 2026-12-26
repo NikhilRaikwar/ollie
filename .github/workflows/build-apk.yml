@@ -25,7 +25,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # `tools` is no longer an installable SDK package on current runners.
           packages: platform-tools
 
       - name: Install Android 35 build tools
@@ -34,20 +33,30 @@ jobs:
       - name: Configure Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Assemble debug APK
+      - name: Build release APK or debug fallback
         working-directory: android-app
+        env:
+          OLLIE_KEYSTORE_BASE64: ${{ secrets.OLLIE_KEYSTORE_BASE64 }}
+          OLLIE_KEYSTORE_PASSWORD: ${{ secrets.OLLIE_KEYSTORE_PASSWORD }}
+          OLLIE_KEY_ALIAS: ${{ secrets.OLLIE_KEY_ALIAS }}
+          OLLIE_KEY_PASSWORD: ${{ secrets.OLLIE_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: Prepare artifact
-        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk ollie-debug.apk
+          if [ -n "$OLLIE_KEYSTORE_BASE64" ] && [ -n "$OLLIE_KEYSTORE_PASSWORD" ] && [ -n "$OLLIE_KEY_ALIAS" ] && [ -n "$OLLIE_KEY_PASSWORD" ]; then
+            printf '%s' "$OLLIE_KEYSTORE_BASE64" | base64 --decode > app/ollie-release.jks
+            chmod 600 app/ollie-release.jks
+            ./gradlew :app:assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../ollie.apk
+          else
+            ./gradlew :app:assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../ollie.apk
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ollie-debug-apk
-          path: ollie-debug.apk
+          name: ollie-apk
+          path: ollie.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -61,10 +70,10 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: ollie-debug-apk
+          name: ollie-apk
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ollie-debug.apk
+          files: ollie.apk
           generate_release_notes: true

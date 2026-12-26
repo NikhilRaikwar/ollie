@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 if not os.getenv("SARVAM_API_KEY", "").strip():
     raise SystemExit("FAIL: SARVAM_API_KEY is missing from the root .env")
 
-from app.main import app  # noqa: E402
+from app.main import PlannedAction, app, _safe_plan  # noqa: E402
 
 
 def tiny_bill_pdf() -> bytes:
@@ -96,11 +96,44 @@ async def main() -> None:
         if plan_response.status_code != 200:
             raise SystemExit(f"FAIL /api/plan returned HTTP {plan_response.status_code}")
         plan = plan_response.json()
-        if plan.get("model") != "sarvam-105b" or plan.get("action") not in {"tap", "type", "scroll", "open_app", "ask_confirmation", "done"}:
+        if plan.get("model") != "sarvam-105b" or plan.get("action") not in {"tap", "type", "scroll", "open_app", "open_url", "search_youtube", "web_search", "ask_confirmation", "done"}:
             raise SystemExit("FAIL /api/plan returned an invalid model or action")
         if plan.get("action") != "open_app" or plan.get("requires_confirmation"):
             raise SystemExit(f"FAIL safe YouTube launch was not returned as an immediate open_app action: {plan.get('action')}")
         print("PASS /api/plan safe open_app (Sarvam 105B; requires_confirmation=false)")
+
+        url_response = await client.post(
+            "/api/plan",
+            json={"goal": "Chrome pe nikhilraikwar.me open karo", "language_code": "hi-IN", "language_style": "code_mixed", "current_package": "com.android.settings", "ui_nodes": [], "step_history": []},
+        )
+        url_plan = url_response.json()
+        if url_response.status_code != 200 or url_plan.get("action") != "open_url" or url_plan.get("url") != "https://nikhilraikwar.me" or url_plan.get("package_name") != "com.android.chrome" or url_plan.get("requires_confirmation"):
+            raise SystemExit(f"FAIL Chrome URL request was not routed safely: HTTP {url_response.status_code}, action={url_plan.get('action')}")
+        print("PASS /api/plan Chrome URL intent (open_url; requires_confirmation=false)")
+
+        youtube_response = await client.post(
+            "/api/plan",
+            json={"goal": "YouTube par Taarak Mehta search karo", "language_code": "hi-IN", "language_style": "code_mixed", "current_package": "com.android.settings", "ui_nodes": [], "step_history": []},
+        )
+        youtube_plan = youtube_response.json()
+        if youtube_response.status_code != 200 or youtube_plan.get("action") != "search_youtube" or youtube_plan.get("query", "").lower() != "taarak mehta" or youtube_plan.get("requires_confirmation"):
+            raise SystemExit(f"FAIL YouTube search was not routed safely: HTTP {youtube_response.status_code}, action={youtube_plan.get('action')}")
+        print("PASS /api/plan YouTube search intent (search_youtube; requires_confirmation=false)")
+
+        file_response = await client.post(
+            "/api/plan",
+            json={"goal": "Mera Aadhaar card phone mein dala hai dhundh do", "language_code": "hi-IN", "language_style": "code_mixed", "current_package": "com.android.launcher", "ui_nodes": [], "step_history": []},
+        )
+        file_plan = file_response.json()
+        if file_response.status_code != 200 or file_plan.get("action") != "open_app" or file_plan.get("target_text") != "Files" or file_plan.get("requires_confirmation"):
+            raise SystemExit(f"FAIL Aadhaar request did not open Files safely: HTTP {file_response.status_code}, action={file_plan.get('action')}")
+        print("PASS /api/plan Aadhaar file-search route (open Files; no repeated scroll)")
+
+        scroll_shape = {"action": "scroll", "target_node_id": None, "target_text": None, "target_bounds": None, "input_text": None, "direction": "down", "package_name": None, "url": None, "query": None, "auto_play_first": False, "submit_search": False, "requires_confirmation": False, "spoken_reply": "Scrolling.", "reasoning_short": "Test."}
+        repeated_scroll = _safe_plan(__import__("json").dumps(scroll_shape), "Find my Aadhaar file", "com.google.android.documentsui", "en-IN", "natural", [], [{"action": "scroll"}])
+        if repeated_scroll.action.value != "done" or repeated_scroll.requires_confirmation:
+            raise SystemExit("FAIL planner allowed another scroll after a scroll in file search")
+        print("PASS planner anti-scroll guard (file search never repeats scroll)")
 
         howto_response = await client.post(
             "/api/plan",
@@ -119,19 +152,18 @@ async def main() -> None:
             raise SystemExit("FAIL a how-to question was not answered directly without a confirmation gate")
         print("PASS /api/plan how-to question answered directly (action=done)")
 
-        guarded_response = await client.post(
-            "/api/plan",
-            json={
-                "goal": "Send this message to Mom: I will be late.",
-                "language_code": "en-IN",
-                "current_package": "com.example.chat",
-                "ui_nodes": [{"id": "send", "text": "Send", "clickable": True}],
-                "step_history": [],
-            },
-        )
-        if guarded_response.status_code != 200 or not guarded_response.json().get("requires_confirmation"):
-            raise SystemExit(f"FAIL: sensitive message action was not confirmation-gated (HTTP {guarded_response.status_code})")
-        print("PASS /api/plan sensitive message confirmation guard")
+        for label, goal, node in [
+            ("message", "Send this message to Mom: I will be late.", "Send"),
+            ("payment", "Pay 500 rupees with UPI", "Pay now"),
+            ("OTP", "Enter the OTP and verify this login", "Verify code"),
+        ]:
+            guarded_response = await client.post(
+                "/api/plan",
+                json={"goal": goal, "language_code": "en-IN", "current_package": "com.example.chat", "ui_nodes": [{"id": "sensitive", "text": node, "clickable": True}], "step_history": []},
+            )
+            if guarded_response.status_code != 200 or not guarded_response.json().get("requires_confirmation"):
+                raise SystemExit(f"FAIL: sensitive {label} action was not confirmation-gated (HTTP {guarded_response.status_code})")
+        print("PASS /api/plan sensitive send, UPI payment, and OTP confirmation guards")
 
         bill_response = await client.post(
             "/api/doc",

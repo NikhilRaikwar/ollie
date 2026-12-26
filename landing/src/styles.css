@@ -273,6 +273,12 @@ footer { max-width: 1060px; margin: 34px auto 0; padding: 22px 28px 24px; displa
 .ollie-pointer img { display: block; width: 100%; height: 100%; filter: drop-shadow(0 3px 2px color-mix(in oklch, var(--helper-blue) 25%, transparent)); }
 .ollie-pointer[data-interactive="true"] .ollie-pointer-plush { transform: translate(-50%, -50%) rotate(var(--pointer-lean, 0deg)) scale(1.18); }
 .ollie-pointer[data-pressed="true"] .ollie-pointer-plush { transform: translate(-50%, -50%) scale(1.18, .8); }
+.install-tip { max-width: 680px; margin: 18px auto 0 !important; padding: 13px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--pencil) !important; font-size: 11px !important; line-height: 1.65; }
+.policy-links { display: flex; align-items: center; gap: 14px; }
+.policy-links button { padding: 0; border: 0; background: none; color: var(--pencil); text-decoration: underline; text-underline-offset: 3px; font-size: 11px; }
+.policy-dialog { max-width: 560px; text-align: left; }
+.policy-dialog p { max-height: 55vh; overflow: auto; }
+.policy-dialog a { display: inline-flex; align-items: center; gap: 5px; color: var(--helper-blue); font-size: 12px; }
 .ollie-pointer-sparkle { position: absolute; right: -3px; top: -6px; font-size: 15px; color: var(--helper-blue); opacity: 0; transition: opacity .15s; }
 .ollie-pointer[data-interactive="true"] .ollie-pointer-sparkle { opacity: 1; }
 @media (any-hover: hover) and (any-pointer: fine) { html.ollie-pointer-active, html.ollie-pointer-active * { cursor: none !important; } }

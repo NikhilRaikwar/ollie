@@ -21,6 +21,7 @@ ${meta("theme-color", "#FFFBF5")}
 ${[
   ["og:type", "website"], ["og:url", siteUrl + "/"], ["og:title", homeTitle],
   ["og:description", homeDescription], ["og:image", bannerUrl],
+  ["og:image:width", "1200"], ["og:image:height", "630"], ["og:image:type", "image/jpeg"],
   ["og:image:alt", "Ollie, a sky-blue plush companion in a meadow"], ["og:site_name", "Ollie"],
 ].map(([key, value]) => meta(key, value, true)).join("\n")}
 ${[["twitter:card", "summary_large_image"], ["twitter:title", homeTitle], ["twitter:description", homeDescription], ["twitter:image", bannerUrl]].map(([key, value]) => meta(key, value)).join("\n")}

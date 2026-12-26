@@ -8,8 +8,12 @@ function checkHome(html, label) {
   assert.equal((html.match(/<h1[ >]/g) || []).length, 1, label + " needs one h1");
   assert.equal((html.match(/rel="canonical"/g) || []).length, 1, label + " needs one canonical");
   assert.match(html, /<title>Ollie — Voice-First Android Helper for Indian Languages<\/title>/);
-  assert.match(html, /property="og:image"/);
-  assert.match(html, /name="twitter:card"/);
+  assert.match(html, /property="og:image" content="https:\/\/ollie\.nikhilraikwar\.me\/assets\/ollie-og-banner\.jpg"/);
+  assert.match(html, /property="og:image:width" content="1200"/);
+  assert.match(html, /property="og:image:height" content="630"/);
+  assert.match(html, /property="og:image:type" content="image\/jpeg"/);
+  assert.match(html, /name="twitter:image" content="https:\/\/ollie\.nikhilraikwar\.me\/assets\/ollie-og-banner\.jpg"/);
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
   const scripts = [...html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, label + " needs one JSON-LD script");
   assert.deepEqual(JSON.parse(scripts[0][1]), graph);

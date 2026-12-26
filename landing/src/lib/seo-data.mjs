@@ -1,6 +1,6 @@
 export const siteUrl = "https://ollie.nikhilraikwar.me";
 export const releaseUrl = "https://github.com/NikhilRaikwar/ollie/releases/latest";
-export const bannerUrl = siteUrl + "/assets/ollie-meadow.png";
+export const bannerUrl = siteUrl + "/assets/ollie-og-banner.jpg";
 export const homeTitle = "Ollie — Voice-First Android Helper for Indian Languages";
 export const homeDescription = "Ollie is an open-source Android voice companion for India. Ask for help with everyday phone tasks or use Scan & Explain to understand a document.";
 

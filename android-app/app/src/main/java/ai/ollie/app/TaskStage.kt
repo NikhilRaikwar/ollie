@@ -14,7 +14,8 @@ import kotlin.math.sin
 
 internal enum class TaskStage(val label: String) {
     LISTENING("Listening"), UNDERSTANDING("Understanding"), ACTING("Acting"),
-    WAITING("Waiting"), FINISHED("Finished"), INTERRUPTED("Interrupted");
+    WAITING("Waiting"), FINISHED("Finished"), PAUSED("Paused safely"),
+    NEEDS_HELP("Needs help"), INTERRUPTED("Interrupted");
 
     companion object {
         fun fromState(value: String): TaskStage? = when {

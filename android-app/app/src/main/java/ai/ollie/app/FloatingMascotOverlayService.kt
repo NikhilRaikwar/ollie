@@ -304,10 +304,19 @@ class FloatingMascotOverlayService : Service() {
 
     private fun onBubbleTap() {
         val active = voiceCapture
-        if (active != null && voiceTurnActive) active.finish() else startRecording()
+        if (active != null && voiceTurnActive) {
+            active.finish()
+        } else if (taskBusy) {
+            // The dedicated Stop pill is the explicit cancel control. A touch on
+            // the mascot while it is working must not silently cancel the task.
+            setState("Working…")
+        } else {
+            startRecording()
+        }
     }
 
     private fun startRecording() {
+        if (taskBusy) { setState("Working…"); return }
         voiceCapture?.stop()
         voiceCapture = null
         coordinator.interrupt()
@@ -500,12 +509,29 @@ class FloatingMascotOverlayService : Service() {
             }
             return
         }
-        val mentions = AppResolution(this).mentioned(goal)
-        if (mentions.size > 1) {
-            setTaskBusy(false); setState("Please name one app"); return
+        val appResolution = AppResolution(this)
+        val callChannel = CallIntentRouter.channel(goal)
+        val explicit = if (callChannel != null) appResolution.callTarget(callChannel) else {
+            val mentions = appResolution.mentioned(goal)
+            if (mentions.size > 1) {
+                setTaskBusy(false); setState("Please name one app"); return
+            }
+            mentions.singleOrNull()
         }
-        val explicit = mentions.singleOrNull()
-        goalState = GoalState(goal, targetApp = explicit?.label, targetPackage = explicit?.packageName)
+        if (callChannel != null && explicit == null) {
+            setTaskBusy(false)
+            val appName = when (callChannel) {
+                CallChannel.PHONE -> "Phone"
+                CallChannel.WHATSAPP -> "WhatsApp"
+                CallChannel.TELEGRAM -> "Telegram"
+                CallChannel.INSTAGRAM -> "Instagram"
+            }
+            setState("$appName is not installed")
+            addActivity("Call app unavailable", "Install $appName or ask for a different calling app")
+            return
+        }
+        goalState = GoalState(goal, intent = if (callChannel != null) "place_call" else "other",
+            targetApp = explicit?.label, targetPackage = explicit?.packageName)
         if (!taskShowMe && UniversalCommands.isEmailDraft(goal, explicit?.let { it.packageName in AppResolution(this).emailHandlers() } == true)) {
             BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation, explicit?.label, "draft_email") { result ->
                 if (generation != taskGeneration || taskCancelled) return@goal
@@ -1187,11 +1213,14 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun setState(value: String) {
-        val stage = TaskStage.fromState(value)
+        val stage = when {
+            value.startsWith("Paused safely") || value.startsWith("Ollie paused safely") -> TaskStage.PAUSED
+            else -> TaskStage.fromState(value)
+        }
         if (stage != null) {
             stagePill?.show(stage)
             if (stage != TaskStage.LISTENING) stagePill?.transcript = ""
-            if (stage == TaskStage.FINISHED || stage == TaskStage.INTERRUPTED) {
+            if (stage in setOf(TaskStage.FINISHED, TaskStage.PAUSED, TaskStage.NEEDS_HELP, TaskStage.INTERRUPTED)) {
                 val shown = stagePill
                 handler.postDelayed({
                     if (shown === stagePill && !taskBusy && !voiceTurnActive && !speaking) shown?.visibility = View.GONE
@@ -1200,7 +1229,7 @@ class FloatingMascotOverlayService : Service() {
         } else if (value == "Ready") {
             stagePill?.visibility = View.GONE
         } else if (!taskBusy && value !in setOf("Speaking…")) {
-            stagePill?.show(TaskStage.INTERRUPTED)
+            stagePill?.show(TaskStage.NEEDS_HELP)
             stagePill?.transcript = value
         }
         val mascot = bubble?.getChildAt(0) as? AnimatedOllieView
@@ -1317,7 +1346,16 @@ class FloatingMascotOverlayService : Service() {
             "open_app" -> {
                 val requested = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" } ?: plan.optString("target_text")
                 val resolved = OllieAccessibilityService.current()?.resolveLauncherPackage(requested) ?: resolveAppPackage(requested) ?: return false
-                packageManager.getLaunchIntentForPackage(resolved)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
+                packageManager.getLaunchIntentForPackage(resolved)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ?: runCatching {
+                        val dialer = packageManager.resolveActivity(
+                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:")),
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+                        )?.activityInfo?.packageName
+                        if (resolved == dialer) Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).setPackage(resolved)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else null
+                    }.getOrNull()
+                    ?: return false
             }
             else -> return false
         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

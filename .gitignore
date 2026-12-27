@@ -52,3 +52,7 @@ build/
 *.jks
 *.keystore
 keystore.properties
+
+# Local upgrade prompts
+OLLIE_V2_SKYDIVE_UPGRADE.md
+OLLIE_SKY_SPEED_AND_E2E_UPGRADE.md

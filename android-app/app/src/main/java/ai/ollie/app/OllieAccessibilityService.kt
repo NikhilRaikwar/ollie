@@ -27,6 +27,12 @@ class OllieAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    fun navigate(action: String): Boolean = when (action) {
+        "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
+        "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+        else -> false
+    }
+
     fun snapshotActiveWindow(): JSONObject {
         val root = rootInActiveWindow ?: return JSONObject().put("package", "").put("nodes", JSONArray())
         val nodes = JSONArray()

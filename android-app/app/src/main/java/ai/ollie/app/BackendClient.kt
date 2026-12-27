@@ -16,14 +16,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 object BackendClient {
+    private val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
+    fun cancelAll() { calls.forEach { it.cancel() }; calls.clear() }
     private val executor = Executors.newCachedThreadPool()
     private val mainThread = Handler(Looper.getMainLooper())
     private val utf8 = StandardCharsets.UTF_8
     private val http = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     fun health(baseUrl: String, callback: (Result<JSONObject>) -> Unit) = async(callback) {
@@ -78,6 +80,10 @@ object BackendClient {
         )
     }
 
+    fun transcribe(baseUrl: String, wav: ByteArray, callback: (Result<JSONObject>) -> Unit) = async(callback) {
+        multipart("$baseUrl/api/stt", mapOf("mode" to "codemix", "language_code" to "unknown"),
+            "ollie-command.wav", "audio/wav", wav)
+    }
     fun document(
         baseUrl: String,
         fileName: String,
@@ -131,12 +137,17 @@ object BackendClient {
         return JSONObject(execute(Request.Builder().url(url).post(body).build()).toString(utf8))
     }
 
-    private fun execute(request: Request): ByteArray = http.newCall(request).execute().use { response ->
-        val bytes = response.body?.bytes() ?: ByteArray(0)
-        if (!response.isSuccessful) throw BackendHttpException(response.code)
-        bytes
+    private fun execute(request: Request): ByteArray {
+        val call = http.newCall(request)
+        calls.add(call)
+        try {
+            return call.execute().use { response ->
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (!response.isSuccessful) throw BackendHttpException(response.code)
+                bytes
+            }
+        } finally { calls.remove(call) }
     }
-
     private class BackendHttpException(val status: Int) : IOException("Backend returned HTTP $status")
 
     private fun <T> async(
@@ -152,7 +163,7 @@ object BackendClient {
                     val shouldRetry = error is SocketTimeoutException || (error is BackendHttpException && error.status in setOf(502, 503))
                     if (!shouldRetry) throw error
                     onRetry()
-                    Thread.sleep(2_000)
+                    Thread.sleep(250)
                     work()
                 }
             }

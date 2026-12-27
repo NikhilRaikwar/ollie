@@ -750,7 +750,11 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
     return finalize_plan(_plan_impl(client, request), request)
 
 
-app = FastAPI(title="Ollie Backend Proxy", version="1.0.0")
+app = FastAPI(title="Ollie Backend Proxy", version="1.1.0-dev")
+
+from .voice_stream import voice_socket
+app.websocket("/ws/voice")(voice_socket)
+
 configured_origins = [
     item.strip()
     for item in os.getenv("ALLOWED_ORIGINS", "https://ollie.nikhilraikwar.me,http://localhost:5173,http://127.0.0.1:5173").split(",")
@@ -824,6 +828,28 @@ def translate_text(request: TranslateRequest) -> dict[str, str]:
     except Exception:
         raise HTTPException(status_code=502, detail="Translation could not be completed.") from None
 
+
+
+@app.post("/api/tts-stream")
+async def stream_speech(request: TTSRequest):
+    from fastapi.responses import StreamingResponse
+    from sarvamai import AsyncSarvamAI
+    key = os.environ.get("SARVAM_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Speech service is unavailable.")
+    if request.language_code not in TTS_LANGUAGES:
+        raise HTTPException(status_code=422, detail="Choose a supported language.")
+    client = AsyncSarvamAI(api_subscription_key=key)
+
+    async def audio_chunks():
+        async for chunk in client.text_to_speech.convert_stream(
+            text=request.text, language_code=request.language_code, model=TTS_MODEL,
+            speaker=request.speaker or TTS_SPEAKER, output_audio_codec="linear16",
+            speech_sample_rate=24000,
+        ):
+            yield chunk
+
+    return StreamingResponse(audio_chunks(), media_type="application/octet-stream")
 
 @app.post("/api/tts")
 def text_to_speech(request: TTSRequest) -> Response:

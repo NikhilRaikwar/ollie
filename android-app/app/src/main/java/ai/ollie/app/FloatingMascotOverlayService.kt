@@ -52,6 +52,7 @@ class FloatingMascotOverlayService : Service() {
     private var recorder: MediaRecorder? = null
     private var recordingFile: File? = null
     private var audioPlayer: MediaPlayer? = null
+    private var streamPlayback: VoicePlayback? = null
     private var speakingAnimator: ObjectAnimator? = null
     private var floatAnimator: ObjectAnimator? = null
     private var confirmationView: LinearLayout? = null
@@ -66,7 +67,10 @@ class FloatingMascotOverlayService : Service() {
     @Volatile private var taskBusy = false
     @Volatile private var speaking = false
     private var micLockedUntil = 0L
-    private var taskGeneration = 0L
+    private val coordinator = TaskCoordinator()
+    private val taskGeneration: Long get() = coordinator.generation
+    private var voiceCapture: VoiceCapture? = null
+    private var voiceTurnActive = false
     private var lastSpoken = ""
     private var taskShowMe = false
     private var spotlight: View? = null
@@ -84,7 +88,6 @@ class FloatingMascotOverlayService : Service() {
             menu?.visibility = if (menu?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
     }
-    private val stopAfterTenSeconds = Runnable { if (recorder != null) stopAndSendRecording() }
 
     override fun onCreate() {
         super.onCreate()
@@ -113,9 +116,9 @@ class FloatingMascotOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        voiceCapture?.stop(); voiceCapture = null
         hideSpotlight()
         taskCancelled = true
-        handler.removeCallbacks(stopAfterTenSeconds)
         handler.removeCallbacks(longPressAction)
         stopRecorder(delete = true)
         stopAudio()
@@ -127,6 +130,7 @@ class FloatingMascotOverlayService : Service() {
         dismissTarget = null
         root = null
         isRunning = false
+        coordinator.close()
         super.onDestroy()
     }
 
@@ -289,7 +293,7 @@ class FloatingMascotOverlayService : Service() {
                 }
                 if (!dragged && !longPressed && event.action == MotionEvent.ACTION_UP) {
                     view.performClick()
-                    if (recorder == null) startRecording() else stopAndSendRecording()
+                    onBubbleTap()
                 }
                 return true
             }
@@ -308,99 +312,137 @@ class FloatingMascotOverlayService : Service() {
         })
     }
 
+    private fun onBubbleTap() {
+        val active = voiceCapture
+        if (active != null && voiceTurnActive) active.finish() else startRecording()
+    }
+
     private fun startRecording() {
-        // A tap is explicit permission to interrupt the current reply or task.
-        taskGeneration++
+        voiceCapture?.stop()
+        voiceCapture = null
+        coordinator.interrupt()
+        taskCancelled = false
         finishedReply = false
         hideSpotlight()
-        taskShowMe = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE).getBoolean("show_me", false)
-        taskCancelled = true
         stopAudio()
         removeConfirmation()
         pendingAction = null
-        PendingActionController.clear()
         setTaskBusy(false)
-        micLockedUntil = 0L
-        taskCancelled = false
+        taskShowMe = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE).getBoolean("show_me", false)
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             setState("Allow mic")
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
-        runCatching {
-            val file = File(cacheDir, "ollie-command.m4a")
-            recordingFile = file
-            @Suppress("DEPRECATION")
-            val nextRecorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
-            nextRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            nextRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            nextRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            nextRecorder.setAudioEncodingBitRate(96_000)
-            nextRecorder.setAudioSamplingRate(16_000)
-            nextRecorder.setOutputFile(file.absolutePath)
-            nextRecorder.prepare()
-            nextRecorder.start()
-            recorder = nextRecorder
-            val vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator
-            runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE)) }
-            setState("Listening… (tap again when done)")
-            handler.postDelayed(stopAfterTenSeconds, 10_000)
-        }.onFailure {
-            stopRecorder(delete = true)
-            setState("Mic unavailable")
+        val id = taskGeneration
+        var session: VoiceCapture? = null
+        val listener = object : VoiceCapture.Listener {
+            private fun current() = voiceCapture === session
+            override fun speechStarted() {
+                if (!current()) return
+                voiceTurnActive = true
+                if (taskBusy || speaking || streamPlayback != null) {
+                    coordinator.interrupt()
+                    taskCancelled = true
+                    stopAudio()
+                    hideSpotlight()
+                    setTaskBusy(false)
+                }
+                setState("Listening…")
+            }
+            override fun partial(text: String) {
+                if (current() && text.isNotBlank()) {
+                    voiceTurnActive = true
+                    listeningPill?.text = text
+                    listeningPill?.visibility = View.VISIBLE
+                }
+            }
+            override fun final(text: String, language: String) {
+                if (!current()) return
+                voiceTurnActive = false
+                if (text.isBlank()) { setTaskBusy(false); setState("Ready"); return }
+                beginTranscript(text, language)
+            }
+            override fun fallback(wav: ByteArray) {
+                if (!current()) return
+                session?.stop()
+                voiceCapture = null
+                voiceTurnActive = false
+                setTaskBusy(true)
+                setState("Understanding…")
+                val generation = taskGeneration
+                BackendClient.transcribe(baseUrl, wav) { result ->
+                    if (generation != taskGeneration) return@transcribe
+                    result.onSuccess { beginTranscript(it.optString("transcript"), it.optString("language_code", "unknown")) }
+                        .onFailure { setTaskBusy(false); setState("Could not hear the request") }
+                }
+            }
+            override fun unavailable() {
+                if (!current()) return
+                session?.stop()
+                voiceCapture = null
+                voiceTurnActive = false
+                setTaskBusy(false)
+                setState("No speech detected")
+            }
         }
-    }
-
-    private fun stopAndSendRecording() {
-        handler.removeCallbacks(stopAfterTenSeconds)
-        val file = recordingFile
-        val active = recorder
-        if (active == null || file == null) return
-        val stopped = runCatching { active.stop() }.isSuccess
-        runCatching { active.reset(); active.release() }
-        recorder = null
-        if (!stopped || !file.exists() || file.length() < 600) {
-            file.delete()
-            setState("Ready")
+        val capture = VoiceCapture(baseUrl, id, listener)
+        session = capture
+        voiceCapture = capture
+        voiceTurnActive = true
+        if (!capture.start()) {
+            voiceCapture = null
+            voiceTurnActive = false
+            setState("Mic unavailable")
             return
         }
-        setTaskBusy(true)
-        setState("Thinking…")
-        currentGoal = ""
-        loopStep = 0
+        val vibrator = getSystemService(android.os.Vibrator::class.java)
+        runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE)) }
+        listeningPill?.text = "Listening…"
+        setState("Listening…")
+    }
+
+    private fun beginTranscript(text: String, detectedLanguage: String) {
+        val goal = text.trim()
+        if (goal.isEmpty()) { setTaskBusy(false); setState("Ready"); return }
+        val generation = coordinator.interrupt()
+        taskCancelled = false
+        currentGoal = goal
+        val style = LocalIntentRouter.languageStyle(goal, detectedLanguage)
+        currentLanguage = style.first
+        currentLanguageStyle = style.second
+        taskShowMe = taskShowMe || Regex("show me|mujhe dikhao|kahan dabana", RegexOption.IGNORE_CASE).containsMatchIn(goal)
         history = JSONArray()
-        val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow() ?: JSONObject().put("nodes", JSONArray())
-        val nodes = snapshot.optJSONArray("nodes") ?: JSONArray()
-        val packageName = snapshot.optString("package").ifBlank { null }
-        val bytes = runCatching { file.readBytes() }.getOrElse { setTaskBusy(false); setState("Recording unavailable"); return }
-        val generation = taskGeneration
-        BackendClient.voiceStep(baseUrl, bytes, "unknown", packageName, nodes, history, lastSpoken, onRetry = { handler.post { if (generation == taskGeneration) setState("Waking Ollie up…") } }) { result ->
-            file.delete()
-            if (generation != taskGeneration) return@voiceStep
-            result.onSuccess { payload ->
-                if (taskCancelled) return@onSuccess
-                if (payload.optBoolean("ignored")) {
+        loopStep = 0
+        finishedReply = false
+        listeningPill?.visibility = View.GONE
+        val local = LocalIntentRouter.route(goal)
+        if (local?.optString("action") == "stop") { cancelCurrentTask(); return }
+        setTaskBusy(true)
+        setState("Understanding…")
+        if (local != null && !taskShowMe) {
+            when (local.optString("action")) {
+                "back", "home" -> {
+                    val service = OllieAccessibilityService.current()
+                    val ok = service?.navigate(local.optString("action")) == true
                     setTaskBusy(false)
-                    setState("Ready")
-                    return@onSuccess
+                    setState(if (ok) "All set" else "Turn on access")
                 }
-                currentGoal = payload.optString("transcript")
-                currentLanguage = payload.optString("language_code").takeUnless { it.isBlank() || it == "null" } ?: currentLanguage
-                currentLanguageStyle = payload.optString("language_style", "natural")
-                taskShowMe = taskShowMe || payload.optBoolean("show_me")
-                val plan = payload.optJSONObject("plan")
-                if (plan == null || currentGoal.isBlank()) {
-                    setTaskBusy(false)
-                    setState("Ready")
-                    return@onSuccess
-                }
-                val audio = runCatching { android.util.Base64.decode(payload.optString("audio_base64_wav"), android.util.Base64.DEFAULT) }.getOrNull()
-                acceptPlan(plan, history, 0, audio)
-            }.onFailure {
-                setTaskBusy(false)
-                setState("Ollie couldn’t connect. Try again in a moment.")
-                addActivity("Ollie couldn’t connect", "Try your request again in a moment")
+                else -> continuePlan(local, history, 0)
             }
+            speakText(local.optString("spoken_reply"), generation)
+            return
+        }
+        val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow() ?: JSONObject().put("nodes", JSONArray())
+        BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
+            snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle) { result ->
+            if (generation != taskGeneration || taskCancelled) return@plan
+            result.onSuccess { plan ->
+                // The action proceeds immediately. Speech is requested independently.
+                acceptPlan(plan, history, 0, null)
+                val reply = plan.optString("spoken_reply")
+                if (!taskCancelled) speakText(reply, generation)
+            }.onFailure { setTaskBusy(false); setState("Could not understand the request") }
         }
     }
 
@@ -524,13 +566,8 @@ class FloatingMascotOverlayService : Service() {
                     if (taskCancelled) return@onSuccess
                     val shouldSpeak = next.optBoolean("requires_confirmation") || next.optString("action") in setOf("done", "ask_confirmation")
                     val reply = next.optString("spoken_reply")
-                    if (shouldSpeak && TaskProgress.shouldSpeak(reply, lastSpoken)) {
-                        BackendClient.synthesize(baseUrl, reply, currentLanguage) { speech ->
-                            if (generation == taskGeneration) acceptPlan(next, steps, step + 1, speech.getOrNull())
-                        }
-                    } else {
-                        acceptPlan(next, steps, step + 1, null)
-                    }
+                    acceptPlan(next, steps, step + 1, null)
+                    if (shouldSpeak && !taskCancelled) speakText(reply, generation)
                 }.onFailure { setTaskBusy(false); setState("Ollie paused safely"); addActivity("Ollie paused", "The request could not finish right now") }
             }
         }
@@ -697,8 +734,9 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun cancelCurrentTask() {
-        taskGeneration++
+        coordinator.interrupt()
         hideSpotlight()
+        voiceCapture?.stop(); voiceCapture = null; voiceTurnActive = false
         taskCancelled = true
         pendingAction = null
         PendingActionController.clear()
@@ -753,6 +791,34 @@ class FloatingMascotOverlayService : Service() {
         spotlight = null
     }
 
+    private fun speakText(text: String, generation: Long) {
+        if (generation != taskGeneration || !TaskProgress.shouldSpeak(text, lastSpoken)) return
+        stopAudio()
+        lastSpoken = text.trim()
+        var session: VoicePlayback? = null
+        val playback = VoicePlayback(baseUrl, text, currentLanguage,
+            onStarted = {
+                if (streamPlayback === session && generation == taskGeneration) {
+                    speaking = true
+                    if (!taskBusy) setState("Speaking…")
+                }
+            },
+            onFinished = { played ->
+                if (streamPlayback === session && generation == taskGeneration) {
+                    streamPlayback = null
+                    speaking = false
+                    if (!played) {
+                        BackendClient.synthesize(baseUrl, text, currentLanguage) { result ->
+                            if (generation == taskGeneration) result.getOrNull()?.let { playWav(it) }
+                        }
+                    } else if (!taskBusy) setState(if (finishedReply) "All set" else "Ready")
+                }
+            })
+        session = playback
+        streamPlayback = playback
+        playback.start()
+    }
+
     private fun playReplyOnce(text: String, bytes: ByteArray) {
         val normalized = text.trim()
         if (!TaskProgress.shouldSpeak(normalized, lastSpoken)) return
@@ -796,6 +862,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun stopAudio() {
+        streamPlayback?.stop(); streamPlayback = null
         if (speaking) micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600
         runCatching { audioPlayer?.stop() }
         runCatching { audioPlayer?.release() }
@@ -806,7 +873,6 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun stopRecorder(delete: Boolean) {
-        handler.removeCallbacks(stopAfterTenSeconds)
         recorder?.let { runCatching { it.stop() }; runCatching { it.reset(); it.release() } }
         recorder = null
         if (delete) recordingFile?.delete()
@@ -901,6 +967,7 @@ class FloatingMascotOverlayService : Service() {
     private fun cleanActivity(text: String): String = Regex("com\\.[A-Za-z0-9_.]+|org\\.[A-Za-z0-9_.]+").replace(text, "the app").replace("ask_confirmation", "Needs your okay").take(90)
 
     private fun setTaskBusy(value: Boolean) {
+        if (!value) handler.postDelayed({ if (!taskBusy && !speaking && !voiceTurnActive) { voiceCapture?.stop(); voiceCapture = null } }, 5000)
         taskBusy = value
         stopPill?.visibility = if (value) View.VISIBLE else View.GONE
     }

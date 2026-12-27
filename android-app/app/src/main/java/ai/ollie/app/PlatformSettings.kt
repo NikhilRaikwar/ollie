@@ -4,22 +4,24 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 
-internal enum class SettingsPage { BLUETOOTH, DISPLAY, SOUND }
+internal enum class SettingsPage { WIFI, BLUETOOTH, DISPLAY, SOUND }
 
 internal object PlatformSettings {
     fun page(text: String): SettingsPage? {
-        val clean = text.trim().lowercase().trimEnd('.', '!', '?')
+        val clean = UniversalCommands.normalizeNoisy(text)
         val category = when {
-            Regex("""\bbluetooth\b|ब्लूटूथ""").containsMatchIn(clean) -> SettingsPage.BLUETOOTH
-            Regex("""\bdisplay\b|डिस्प्ले""").containsMatchIn(clean) -> SettingsPage.DISPLAY
-            Regex("""\bsound\b|साउंड""").containsMatchIn(clean) -> SettingsPage.SOUND
+            listOf("wifi", "wi-fi", "wi fi", "वाईफाई", "वाई-फाई", "வைஃபை", "விவைபை", "వైఫై").any { clean.contains(it) } -> SettingsPage.WIFI
+            listOf("bluetooth", "ब्लूटूथ", "ப்ளூடூத்", "బ్లూటూత్").any { clean.contains(it) } -> SettingsPage.BLUETOOTH
+            listOf("display", "डिस्प्ले").any { clean.contains(it) } -> SettingsPage.DISPLAY
+            listOf("sound", "साउंड").any { clean.contains(it) } -> SettingsPage.SOUND
             else -> return null
         }
-        val openPage = Regex("""(?i)^(?:open\s+|show\s+)?(?:bluetooth|display|sound|ब्लूटूथ|डिस्प्ले|साउंड)\s+(?:settings|setting)(?:\s+(?:kholo|khol do|खोलो))?$|^settings\s+(?:me|mein)\s+(?:bluetooth|display|sound)\s+(?:kholo|khol do)$""")
-        return category.takeIf { openPage.matches(clean) }
+        val openPage = Regex("(?i)\\b(?:settings?|setting|open|show|kholo|khol|jao|mein|me)\\b|खोलो|सेटिंग|அமைப்ப|திற|సెట్టింగ్స్|తెరువు")
+        return category.takeIf { openPage.containsMatchIn(clean) }
     }
 
     fun action(page: SettingsPage): String = when (page) {
+        SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
         SettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
         SettingsPage.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS
         SettingsPage.SOUND -> Settings.ACTION_SOUND_SETTINGS

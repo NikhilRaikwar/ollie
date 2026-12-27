@@ -23,7 +23,13 @@ class UniversalFlowTest {
     @Test fun wifiRequiresMatchingStateAndControl() {
         assertEquals(true, UniversalCommands.wifiDesired("wifi on karo"))
         assertEquals(false, UniversalCommands.wifiDesired("turn off Wi-Fi"))
+        assertEquals(false, UniversalCommands.wifiDesired("wifi band kar do"))
+        assertEquals(false, UniversalCommands.wifiDesired("wifi bnd krdo setting me jake"))
+        assertEquals(true, UniversalCommands.bluetoothDesired("bluetooth chalu kar"))
+        assertEquals(false, UniversalCommands.bluetoothDesired("Bluetooth band kar do"))
         assertNull(UniversalCommands.wifiDesired("show wifi password"))
+        assertNull(LocalIntentRouter.route("wifi bnd krdo setting me jake"))
+        assertNull(LocalIntentRouter.route("wifi band kar do"))
         val wifi = IndexedNode("n1", description = "Use Wi-Fi", checkable = true, checked = false)
         val sound = IndexedNode("n2", description = "Sound", checkable = true, checked = false)
         assertEquals("n1", WifiSelection.select(listOf(wifi, sound))?.id)
@@ -41,6 +47,9 @@ class UniversalFlowTest {
         assertNull(NodeMatching.resolve(nodes, null, "Tod"))
         assertTrue(NodeMatching.verifiedType("Hello", "Hello"))
         assertFalse(NodeMatching.verifiedType("Hello", "Hello world"))
+        val oldSwitch = IndexedNode("old", description = "Wi-Fi", checkable = true, checked = true)
+        val replacementSwitch = IndexedNode("new", description = "Wi-Fi", checkable = true, checked = false)
+        assertEquals("new", NodeMatching.resolve(listOf(replacementSwitch), null, oldSwitch.description)?.id)
     }
     @Test fun draftFieldsAreRoleBased() {
         val nodes = listOf(IndexedNode("a", hint = "To", editable = true),
@@ -60,10 +69,48 @@ class UniversalFlowTest {
         assertEquals("mail.package", state.targetPackage)
     }
     @Test fun settingsRoutesAreSpecific() {
+        assertEquals(SettingsPage.WIFI, PlatformSettings.page("Wi-Fi settings kholo"))
         assertEquals(SettingsPage.BLUETOOTH, PlatformSettings.page("open bluetooth settings"))
         assertEquals(SettingsPage.DISPLAY, PlatformSettings.page("display settings kholo"))
         assertEquals(SettingsPage.SOUND, PlatformSettings.page("settings mein sound kholo"))
         assertNull(PlatformSettings.page("wifi on karo"))
         assertNull(PlatformSettings.page("turn sound off"))
+    }
+
+    @Test fun languageMirrorsEveryTurnAndSwitchesImmediately() {
+        assertEquals("hi-IN" to "casual_hinglish", LocalIntentRouter.languageStyle("wifi bnd krdo", "unknown"))
+        assertEquals("en-IN" to "english_indian", LocalIntentRouter.languageStyle("Turn Wi-Fi off", "en-IN"))
+        assertEquals("ta-IN" to "polite_regional", LocalIntentRouter.languageStyle("வைஃபையை அணைக்கவும்", "unknown"))
+        assertEquals("mr-IN" to "polite_regional", LocalIntentRouter.languageStyle("Wi-Fi बंद करा", "mr-IN"))
+    }
+
+    @Test fun noisySettingsGoalAndShowMeAreRecognizedWithoutDroppingSteps() {
+        val full = UniversalCommands.normalizeNoisy("wifi bnd krdo steing me jake")
+        assertEquals("wifi band kar do setting me jake", full)
+        assertTrue(full.contains("setting me jake"))
+        assertTrue(UniversalCommands.isShowMe("mujhe samjhao steps"))
+        assertTrue(UniversalCommands.isShowMe("kaise kare batao"))
+        assertTrue(UniversalCommands.isShowMe("வழி காட்டு படிப்படியாக"))
+        assertTrue(UniversalCommands.isNoise("hmm"))
+        assertFalse(UniversalCommands.isNoise("wifi bnd krdo"))
+    }
+
+    @Test fun nonEmailCompletionDoesNotUseEmailDraftSpeech() {
+        val messages = listOf(
+            GoalPhrases.completion("wifi band kar do", "hi-IN", "casual_hinglish"),
+            GoalPhrases.completion("Mera Aadhaar file dhundh do", "ta-IN", "polite_regional"),
+            GoalPhrases.completion("Open Settings", "en-IN", "english_indian"),
+        )
+        assertEquals("Wi-Fi band kar diya!", messages[0])
+        assertTrue(messages[1].contains("கோப்பு"))
+        assertTrue(messages.none { it.contains("Draft taiyaar hai", ignoreCase = true) })
+        assertTrue(GoalPhrases.completion("YouTube par Taarak Mehta search karo", "en-IN", "english_indian").contains("YouTube"))
+    }
+
+    @Test fun bluetoothSwitchRequiresAVisibleCheckableNode() {
+        val on = IndexedNode("bt", description = "Bluetooth", checkable = true, checked = true)
+        val off = IndexedNode("wifi", description = "Wi-Fi", checkable = true, checked = false)
+        assertEquals("bt", BluetoothSelection.select(listOf(on, off))?.id)
+        assertNull(BluetoothSelection.select(listOf(off)))
     }
 }

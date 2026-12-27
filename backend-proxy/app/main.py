@@ -26,7 +26,7 @@ load_dotenv(ROOT / ".env")
 
 STT_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v4")
 STT_MODE = os.getenv("SARVAM_STT_MODE", "codemix")
-LLM_MODEL = os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")
+LLM_MODEL = "sarvam-105b-conversations"
 TTS_MODEL = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash")
 TTS_SPEAKER = os.getenv("SARVAM_TTS_SPEAKER", "shubh_enhi_ads") or "shubh_enhi_ads"
 TTS_LANGUAGES = {"bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN", "ml-IN", "mr-IN", "od-IN", "pa-IN", "ta-IN", "te-IN"}
@@ -83,6 +83,7 @@ class PlanRequest(BaseModel):
             self.goal = self.spoken_goal
         if not self.goal:
             raise ValueError("goal is required")
+        self.goal = normalize_noisy_transcript(self.goal)
         if not self.ui_nodes and self.accessibility_tree is not None:
             tree = self.accessibility_tree
             self.ui_nodes = tree.get("nodes", tree) if isinstance(tree, dict) else tree
@@ -132,14 +133,71 @@ def detect_register(text: str, detected: str | None = None) -> tuple[str, str]:
         (r"[\u0a00-\u0a7f]", "pa-IN"), (r"[\u0b00-\u0b7f]", "od-IN"),
     )
     code = next((lang for pattern, lang in scripts if re.search(pattern, text)), None)
-    mixed = bool(re.search(r"\b(?:bhai|yaar|kholo|khol|kar|karo|karna|dikhao|pe|par|mein|mujhe|chala|dhundho)\b", text, re.I))
+    hindi_script = bool(re.search(r"[\u0900-\u097f]", text))
+    if hindi_script:
+        code = detected if detected in {"hi-IN", "mr-IN"} else "hi-IN"
+    mixed = bool(re.search(
+        r"\b(?:bhai|yaar|khol(?:o|na)?|kar(?:o|na)?|krdo|dikhao|dikhana|pe|par|mein|me|mujhe|chalao|dhundho|band|bnd|chalu)\b",
+        text, re.I,
+    ))
+    # Saaras is asked for automatic detection on every turn. Preserve a valid
+    # regional result, while using transcript cues to recover Roman Hinglish.
     if code is None:
-        code = "hi-IN" if mixed else detected if detected in TTS_LANGUAGES else "en-IN"
+        code = "hi-IN" if mixed else detected if detected in TTS_LANGUAGES else _roman_language_hint(text) or "en-IN"
     if code == "hi-IN" and mixed:
         return code, "casual_hinglish"
     if code == "hi-IN":
         return code, "warm_hindi"
     return code, "english_indian" if code == "en-IN" else "polite_regional"
+
+
+def normalize_noisy_transcript(text: str) -> str:
+    """Repair frequent phonetic STT slips while preserving the whole request."""
+    value = re.sub(r"\s+", " ", text.strip())
+    value = re.sub(r"(?i)\bsteing\b", "setting", value)
+    value = re.sub(r"(?i)\bsettings?me\b", "setting me", value)
+    value = re.sub(r"(?i)\bwifi(?=(?:bnd|band|chalu|off|on|kr|kar))", "wifi ", value)
+    value = re.sub(r"(?i)\bbnd(?=\s*(?:kr|kar))", "band", value)
+    value = re.sub(r"(?i)\bkrdo\b", "kar do", value)
+    value = re.sub(r"(?i)\bkr(?:o)?\b", "karo", value)
+    value = re.sub(r"(?i)\bband(?=\s*(?:kr|kar))", "band ", value)
+    value = re.sub(r"(?i)\bchalu(?=\s*(?:kr|kar))", "chalu ", value)
+    # A dictated email domain is only repaired in an address, never as prose.
+    value = re.sub(r"(?i)(?<=@)gmailcom\b", "gmail.com", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _roman_language_hint(text: str) -> str | None:
+    cues = (
+        ("ta-IN", r"\b(?:enna|eppadi|enga|thedu|kaami|sollu|pannu|thir|venum)\b"),
+        ("te-IN", r"\b(?:nenu|ekkada|ela|cheppu|chupinchu|veduku|teruvu|pettu|kavali)\b"),
+        ("mr-IN", r"\b(?:kuthe|sanga|dakhva|shodha|majha|mala|karaycha|karayche)\b"),
+        ("bn-IN", r"\b(?:kothay|bolun|dekhao|khuj|chai|korbo)\b"),
+        ("gu-IN", r"\b(?:kyaare|kya|batavo|shodho|karvu|mane)\b"),
+        ("kn-IN", r"\b(?:hege|elli|torisu|heli|huduku|maadi)\b"),
+        ("ml-IN", r"\b(?:evide|engane|parayu|kaanikk|thirayu|venam)\b"),
+        ("pa-IN", r"\b(?:kithe|dikhao|dasso|labho|karna|kholo)\b"),
+        ("od-IN", r"\b(?:kouthi|kemiti|kahiba|dekha|khoja)\b"),
+    )
+    return next((code for code, pattern in cues if re.search(pattern, text, re.I)), None)
+
+
+def is_show_me_goal(text: str) -> bool:
+    return bool(re.search(
+        r"\b(?:show\s+me|guide\s+me|walk\s+me\s+through|mujhe\s+(?:samjhao|samjha\s+do|dikhao)|"
+        r"kaise\s+(?:kare|karu|karna)|batao\s+steps?|step\s+by\s+step|dikhao(?:\s+kahan)?)\b|"
+        r"मुझे\s*(?:समझाओ|समझा\s*दो|दिखाओ)|कैसे\s*(?:करें|करूँ|करना)|बताओ\s*स्टेप|दिखाओ\s*कहाँ|"
+        r"எப்படி\s*(?:செய்வது|செய்ய)|வழி\s*காட்டு|படிப்படியாக|"
+        r"ఎలా\s*(?:చేయాలి|చేయాలో)|చూపించు|దశలవారీగా|"
+        r"कसं\s*(?:करायचं|करायचे)|समजावून\s*सांगा|"
+        r"কীভাবে\s*করব|ধাপে\s*ধাপে|"
+        r"કેવી\s*રીતે\s*કરવું|સમજાવો|"
+        r"ಹೇಗೆ\s*ಮಾಡುವುದು|ಹಂತ\s*ಹಂತವಾಗಿ|"
+        r"എങ്ങനെ\s*ചെയ്യാം|ഘട്ടം\s*ഘട്ടമായി|"
+        r"ਕਿਵੇਂ\s*(?:ਕਰਨਾ|ਕਰੀਏ)|ਸਮਝਾਓ|"
+        r"କେମିତି\s*କରିବେ|ବୁଝାଇଦିଅ",
+        text, re.I,
+    ))
 
 
 def translate_english(client: SarvamAI, text: str, language_code: str) -> str:
@@ -413,6 +471,19 @@ def _deterministic_safe_action(
             return {"open": "{} khol raha hoon!", "youtube": "YouTube pe {} search kar raha hoon!", "web": "Web par {} search kar raha hoon!"}[kind].format(value)
         return phrases.get(language_code, phrases["en-IN"])[{"open": 0, "youtube": 1, "web": 2}[kind]].format(value)
 
+    settings_goal = _settings_navigation_goal(goal)
+    if settings_goal:
+        # Keep the complete goal in the request. Android opens the native
+        # Settings page, then the planner continues against its fresh tree.
+        return PlannedAction(
+            action=NextAction.OPEN_APP,
+            target_text="Settings",
+            package_name="com.android.settings",
+            requires_confirmation=False,
+            spoken_reply=localized("open", "Settings"),
+            reasoning_short=f"Safe {settings_goal} settings navigation; original goal retained.",
+        )
+
     url_request = _explicit_url(goal)
     if url_request:
         url, package = url_request
@@ -444,6 +515,22 @@ def _deterministic_safe_action(
             spoken_reply=_app_open_reply(app_name, language_code, language_style),
             reasoning_short="Explicit safe app launch request.",
         )
+    return None
+
+
+def _settings_navigation_goal(goal: str) -> str | None:
+    lower = normalize_noisy_transcript(goal).lower()
+    wifi = bool(re.search(r"\b(?:wi[\s-]?fi|वाइ[\s-]?फाइ|वाई[\s-]?फाई|வைஃபை|వైఫై)\b", lower))
+    bluetooth = bool(re.search(r"\b(?:bluetooth|ब्लूटूथ|ப்ளூடூத்|బ్లూటూత్)\b", lower))
+    setting_verb = bool(re.search(
+        r"\b(?:settings?|setting|on|off|enable|disable|turn|switch|band|bnd|chalu|karo|kar|krdo|kholo|jaake)\b|"
+        r"बंद|चालू|करो|खोलो|सेटिंग|ஆன்|அணை|அமைப்ப|ఆన్|ఆఫ్|ఆపు|సెట్టింగ్స్",
+        lower, re.I,
+    ))
+    if wifi and setting_verb:
+        return "Wi-Fi"
+    if bluetooth and setting_verb:
+        return "Bluetooth"
     return None
 
 
@@ -522,7 +609,7 @@ def _safe_plan(
             reasoning_short="Planner output did not match the required action schema.",
         )
 
-    if _is_explanatory_question(goal):
+    if _is_explanatory_question(goal) and not is_show_me_goal(goal):
         plan.action = NextAction.DONE
         plan.requires_confirmation = False
         plan.target_node_id = None
@@ -533,6 +620,9 @@ def _safe_plan(
         if re.search(r"\b(?:do you want me|would you like me|shall i)\b", plan.spoken_reply, re.IGNORECASE):
             plan.spoken_reply = _question_answer_fallback(language_code, language_style)
         return plan
+
+    if is_show_me_goal(goal):
+        return _show_me_next_step(plan, goal, current_package, language_code, language_style, ui_nodes)
 
     deterministic = _deterministic_safe_action(goal, language_code, language_style, current_package)
     if deterministic:
@@ -654,6 +744,77 @@ def _safe_plan(
     return plan
 
 
+def _show_me_next_step(
+    plan: PlannedAction,
+    goal: str,
+    current_package: str | None,
+    language_code: str,
+    language_style: str,
+    ui_nodes: list[Any] | dict[str, Any] | None,
+) -> PlannedAction:
+    """Turn safe app/URL navigation into a visible tap when Show Me is requested."""
+    if plan.action in {NextAction.TAP, NextAction.TYPE} and SENSITIVE_ACTION.search(goal):
+        plan.requires_confirmation = True
+        plan.spoken_reply = _sensitive_confirmation_text(language_code)
+        plan.reasoning_short = "Show Me paused at a sensitive action for confirmation."
+        return plan
+    if plan.action not in {NextAction.OPEN_APP, NextAction.OPEN_URL, NextAction.SEARCH_YOUTUBE, NextAction.WEB_SEARCH}:
+        if plan.action not in {NextAction.ASK_CONFIRMATION}:
+            plan.requires_confirmation = False
+        return plan
+    if plan.action == NextAction.SEARCH_YOUTUBE and current_package == "com.google.android.youtube":
+        candidates = ("search", "search youtube")
+    elif plan.action in {NextAction.OPEN_URL, NextAction.WEB_SEARCH} and current_package == "com.android.chrome":
+        candidates = ("search or type web address", "address bar", "search")
+    else:
+        target = plan.target_text or ("YouTube" if plan.action == NextAction.SEARCH_YOUTUBE or plan.package_name == "com.google.android.youtube"
+                                      else "Chrome" if plan.action in {NextAction.OPEN_URL, NextAction.WEB_SEARCH} or plan.package_name == "com.android.chrome"
+                                      else "Settings" if plan.package_name == "com.android.settings" else plan.package_name or "app")
+        candidates = (target,)
+    nodes = ui_nodes if isinstance(ui_nodes, list) else (ui_nodes or {}).get("nodes", []) if isinstance(ui_nodes, dict) else []
+    search_controls = current_package in {"com.google.android.youtube", "com.android.chrome"}
+    def matches_node(node: Any) -> bool:
+        if not isinstance(node, dict) or not node.get("clickable") or not node.get("visible", True):
+            return False
+        labels = [str(node.get(key, "")).strip().lower() for key in ("text", "contentDescription", "id") if node.get(key)]
+        return any(label == candidate.lower() or label == f"{candidate.lower()} app" or
+                   (search_controls and candidate.lower() in label)
+                   for candidate in candidates for label in labels)
+
+    target_node = next((node for node in nodes if matches_node(node)), None)
+    if target_node:
+        plan.action = NextAction.TAP
+        plan.target_node_id = str(target_node.get("id") or "") or None
+        plan.target_text = str(target_node.get("text") or target_node.get("contentDescription") or candidates[0])
+        plan.package_name = None
+        plan.url = None
+        plan.query = None
+        plan.is_terminal = False
+        plan.requires_confirmation = False
+        plan.spoken_reply = _show_me_instruction(plan.target_text, language_code, language_style)
+        plan.reasoning_short = "Show Me: spotlight the visible next control and wait for the user."
+        return plan
+    target = candidates[0]
+    plan.action = NextAction.DONE
+    plan.target_node_id = None
+    plan.package_name = None
+    plan.url = None
+    plan.query = None
+    plan.is_terminal = True
+    plan.requires_confirmation = False
+    plan.spoken_reply = _show_me_instruction(target, language_code, language_style, visible=False)
+    plan.reasoning_short = "Show Me paused safely because the next control is not visible."
+    return plan
+
+
+def _show_me_instruction(target: str, language_code: str, language_style: str, visible: bool = True) -> str:
+    if language_code == "hi-IN" and language_style in {"casual_hinglish", "code_mixed"}:
+        return f"Blue ring par tap kijiye: {target}." if visible else f"Pehle {target} kholiye; phir main agla step highlight karunga."
+    if language_code == "hi-IN":
+        return f"नीले घेरे वाले {target} पर टैप करें।" if visible else f"पहले {target} खोलें। फिर मैं अगला चरण दिखाऊँगा।"
+    return f"Tap the blue ring on {target}." if visible else f"Open {target} first. I’ll highlight the next step."
+
+
 def _transcribe(client: SarvamAI, audio: bytes, filename: str, mode: str, language_code: str | None) -> dict[str, Any]:
     stream = io.BytesIO(audio)
     stream.name = filename
@@ -714,6 +875,10 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "Never return scroll twice in a row; after one scroll, tap a visible control, type, or explain the next step. "
         "If an element is not visible or the app blocks accessibility (for example a locked folder or PIN screen), return done with clear step-by-step guidance in the user’s exact language. "
         "Use the exact detected language code and requested style for spoken_reply. "
+        "Every voice turn can switch language; mirror the current turn only, even when prior turns used another language. "
+        "Speech transcripts can contain phonetic typos, missing spaces, or code-mixed spellings (for example steing, bnd krdo, gmailcom); infer the likely intent from the whole sentence, but never discard later goal steps. "
+        "For Wi-Fi, Bluetooth, or Android Settings requests, choose Settings or a matching visible control; never launch Chrome or an unrelated app. "
+        "When asked to show, guide, or explain steps (including mujhe samjhao steps, kaise kare batao, dikhao, or regional-language equivalents), use spoken_reply to explain the exact next visible control clearly so the user can tap it; do not perform that UI action yourself. "
         "Set is_terminal only when the action completes the entire user goal. Opening an app is terminal only for a simple launch. "
         "Match language_code and language_style to the user's own speech. Use one natural spoken sentence, at most 16 words. "
         "For casual_hinglish use everyday Roman Hindi such as 'Gmail khol raha hoon!', never formal instructions. "
@@ -734,7 +899,7 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         ensure_ascii=False,
     )
     response = client.chat.completions_v2(
-        model=os.getenv("SARVAM_PLANNER_MODEL", "sarvam-105b-conversations"),
+        model=LLM_MODEL,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         response_format={
             "type": "json_schema",
@@ -1002,7 +1167,8 @@ def voice_step(
         detected_language = transcript.get("language_code") or (language_code if language_code != "unknown" else DEFAULT_LANGUAGE)
         text = transcript["transcript"]
         detected_language, language_style = detect_register(text, detected_language)
-        show_me = bool(re.search(r"\bshow me\b|mujhe dikhao|dikhao kahan|मुझे दिखाओ|दिखाओ कहाँ", text, re.I))
+        text = normalize_noisy_transcript(text)
+        show_me = is_show_me_goal(text)
         planned = _plan(client, PlanRequest(goal=text, language_code=detected_language, language_style=language_style, current_package=current_package, ui_nodes=nodes, step_history=history))
         spoken = planned.spoken_reply
         spoken_audio = _synthesize(client, spoken, detected_language) if spoken.strip() and spoken != last_spoken else b""

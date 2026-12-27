@@ -50,7 +50,7 @@ async def main() -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://ollie.test", timeout=240.0) as client:
         health = await client.get("/health")
         health_body = health.json()
-        expected_models = {"stt": "saaras:v4", "planner": "sarvam-105b", "tts": "bulbul:v4-flash"}
+        expected_models = {"stt": "saaras:v4", "planner": "sarvam-105b-conversations", "tts": "bulbul:v4-flash"}
         if health.status_code != 200 or health_body.get("status") != "ok" or not health_body.get("sarvam_configured"):
             raise SystemExit("FAIL: /health did not report a configured backend")
         if any(health_body.get("models", {}).get(key) != model for key, model in expected_models.items()):
@@ -96,7 +96,7 @@ async def main() -> None:
         if plan_response.status_code != 200:
             raise SystemExit(f"FAIL /api/plan returned HTTP {plan_response.status_code}")
         plan = plan_response.json()
-        if plan.get("model") != "sarvam-105b" or plan.get("action") not in {"tap", "type", "scroll", "open_app", "open_url", "search_youtube", "web_search", "ask_confirmation", "done"}:
+        if plan.get("model") != "sarvam-105b-conversations" or plan.get("action") not in {"tap", "type", "scroll", "open_app", "open_url", "search_youtube", "web_search", "ask_confirmation", "done"}:
             raise SystemExit("FAIL /api/plan returned an invalid model or action")
         if plan.get("action") != "open_app" or plan.get("requires_confirmation"):
             raise SystemExit(f"FAIL safe YouTube launch was not returned as an immediate open_app action: {plan.get('action')}")

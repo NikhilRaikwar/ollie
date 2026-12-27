@@ -2,7 +2,7 @@
   "faqs": [
     ["What is Ollie?", "Ollie is an open-source Android helper. Speak a goal, and it can open apps, guide you through visible controls, or explain a selected document."],
     ["Which languages can I speak?", "Ollie uses Sarvam AI to detect supported languages, including Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam and English. Hinglish is supported as code-mixed speech. Accuracy can vary with noise and pronunciation."],
-    ["How do I install Ollie?", "Download ollie.apk from the latest GitHub release and open it on Android. If prompted, allow installation from that source. Review any Play Protect warning and use More details → Install anyway if you choose to proceed."],
+    ["How do I install Ollie safely?", "Download ollie.apk from Ollie's official GitHub release and review Android's prompts. Keep Play Protect on. If your phone offers More details → Install anyway, proceed only if you trust the file came from this official release; if Play Protect marks it harmful or blocks it, stop and do not turn protection off."],
     ["Why does Ollie need Accessibility?", "Accessibility lets Ollie read visible controls and perform requested steps in other apps. You review an in-app disclosure before opening Android settings. You can disable it at any time."],
     ["Will Ollie send messages or payments on its own?", "Ollie is designed to pause for your confirmation before sending messages or posts, making payments, submitting forms, using verification codes, or deleting data. Always review the action and stop the task if it looks wrong."],
     ["What can Scan & Explain read?", "You can select a PDF or image, or take a photo of a bill, notice, form, prescription or label. Ollie can summarize it and highlight dates and amounts. Check important information against the original."],
@@ -11,8 +11,9 @@
   ],
   "installSteps": [
     {"name": "Download", "text": "Get ollie.apk from the latest GitHub release."},
-    {"name": "Install", "text": "Open the APK and review Android's prompts. Allow from this source if needed."},
-    {"name": "Speak", "text": "Wake Ollie, tap the floating bubble and say what you need."}
+    {"name": "Install", "text": "Open the APK. If asked, allow your browser or file manager to install from this source. Keep Play Protect on; proceed past a warning only if Android offers More details → Install anyway and you trust this official Ollie release. If it says harmful or blocks the APK, stop."},
+    {"name": "Enable Ollie", "text": "On Android 13+, Accessibility may show Restricted setting. Check App info → ⋮ → Allow restricted settings, then read Ollie's disclosure before enabling Accessibility."},
+    {"name": "Speak", "text": "Open Ollie, allow only the permissions for features you want, then tap the floating bubble and speak."}
   ],
   "featureList": ["Indian languages", "Works over any app", "Scan & Explain", "Safety & confirmation", "Show Me", "Stops procrastination"]
 }

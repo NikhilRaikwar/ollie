@@ -150,8 +150,11 @@ class OllieAccessibilityService : AccessibilityService() {
     fun resolveLauncherPackage(requested: String): String? = AppResolution(this).resolve(requested)
 
     /** On YouTube search results, tap the first actual video item from a fresh window snapshot. */
-    fun tapFirstYoutubeResult(): Boolean {
+    fun tapFirstYoutubeResult(query: String? = null): Boolean {
         val root = rootInActiveWindow ?: return false
+        val wanted = query.orEmpty().lowercase(java.util.Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length > 1 && it !in setOf("song", "music", "video", "gaana", "गाना") }
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, String>>()
@@ -162,7 +165,8 @@ class OllieAccessibilityService : AccessibilityService() {
             val bounds = Rect().also(node::getBoundsInScreen)
             val looksLikeVideo = text.length > 12 && !lower.startsWith("shorts") && !lower.contains("filter") &&
                 !lower.contains("sponsored") && !lower.contains("advertisement") && !lower.contains("subscribe") &&
-                bounds.height() > 55 && (node.isClickable || node.parent?.isClickable == true)
+                bounds.height() > 55 && (node.isClickable || node.parent?.isClickable == true) &&
+                (wanted.isEmpty() || wanted.any { lower.contains(it) })
             if (looksLikeVideo) candidates += node to text
             for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
         }

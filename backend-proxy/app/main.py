@@ -469,24 +469,32 @@ def _explicit_url(goal: str) -> tuple[str, str | None] | None:
 
 
 def _youtube_query(goal: str) -> tuple[str, bool] | None:
-    if not re.search(r"youtube|यूट्यूब", goal, re.IGNORECASE):
+    if not re.search(r"\b(?:youtube|yt)\b|यूट्यूब", goal, re.IGNORECASE):
         return None
+    play = re.search(
+        r"\b(?:play|start|listen\s+to|lagao|chalao|bajao|चलाओ|लगाओ|बजाओ)\b\s+(?:the\s+)?(.+?)"
+        r"(?=\s+(?:on|in|using)\s+(?:youtube|yt)\b|$)",
+        goal,
+        re.IGNORECASE,
+    )
+    if play:
+        query = play.group(1).strip(" .,!?।\"'")
+        if query and not re.fullmatch(r"(?:song|music|gaana|गाना)", query, re.IGNORECASE):
+            return query[:180], True
+
     if not re.search(r"search|find|look for|dhundh|dhoondh|खोज|ढूंढ|தேடு|వెతుకు", goal, re.IGNORECASE):
         return None
     patterns = (
-        r"(?:youtube|यूट्यूब).*?\b(?:par|pe|on|for)\s+(.+?)\s+(?:search|find|dhundh|dhoondh)",
-        r"(?:search|find)\s+(?:for\s+)?(?:on\s+)?(?:youtube|यूट्यूब)\s+(.+)$",
+        r"(?:youtube|yt|यूट्यूब).*?\b(?:par|pe|on|for)\s+(.+?)\s+(?:search|find|dhundh|dhoondh)",
+        r"(?:search|find)\s+(?:for\s+)?(?:on\s+)?(?:youtube|yt|यूट्यूब)\s+(.+)$",
     )
-    query = None
     for pattern in patterns:
         match = re.search(pattern, goal, re.IGNORECASE)
         if match:
-            query = match.group(1).strip(" .,!?।")
-            break
-    if not query:
-        return None
-    auto_play = bool(re.search(r"play|start|lagao|chalao|चलाओ|लगाओ|चलाइए", goal, re.IGNORECASE))
-    return query[:180], auto_play
+            query = match.group(1).strip(" .,!?।\"'")
+            if query:
+                return query[:180], bool(re.search(r"\b(?:play|start|lagao|chalao|bajao)\b|चलाओ|लगाओ|बजाओ", goal, re.IGNORECASE))
+    return None
 
 
 def _web_search_query(goal: str) -> str | None:
@@ -505,14 +513,170 @@ def _web_search_query(goal: str) -> str | None:
     return None
 
 
+FILE_EXTENSION = r"pdf|docx?|xlsx?|pptx?|odf|ods|odp|txt|jpe?g|png"
+FILE_SEARCH_VERB = re.compile(r"\b(?:find|search|look for|dhundh|dhundo|dhundho|dhoondh|dhoondo|dhoondho|khoj|khojo|ढूंढ|खोज|खोजो|தேடு|వెతుకు)\b|ढूंढ|खोज", re.IGNORECASE)
+
+
+def _file_search_reply(kind: str, value: str, language_code: str, language_style: str) -> str:
+    if language_code == "hi-IN" and language_style in {"casual_hinglish", "code_mixed"}:
+        phrases = {
+            "searching": "Files mein {} search kar raha hoon.",
+            "open_search": "{} ke liye Files search khol raha hoon.",
+            "opened": "{} khol diya.",
+            "no_search": "Files khuli hai, par Search nahi dikh raha. Search kholkar Ollie ko phir tap karo.",
+            "no_result": "Files mein {} ka matching result nahi dikh raha.",
+        }
+    else:
+        phrases = {
+            "en-IN": ("Searching Files for {}.", "Opening Files search for {}.", "Opened {}.", "Files is open, but Search is not visible. Open Search and tap Ollie again.", "I searched Files for {}, but no matching result is visible yet."),
+            "hi-IN": ("Files में {} खोज रहा हूँ।", "{} के लिए Files में खोज खोल रहा हूँ।", "{} खोल दिया।", "Files खुली है, लेकिन खोज दिखाई नहीं दे रही। खोज खोलकर Ollie को फिर टैप करें।", "Files में {} का कोई मेल खाता नतीजा दिखाई नहीं दे रहा।"),
+            "ta-IN": ("Files இல் {} தேடுகிறேன்.", "{} க்கான Files தேடலைத் திறக்கிறேன்.", "{} திறந்துவிட்டேன்.", "Files திறந்துள்ளது; தேடல் தெரியவில்லை. தேடலைத் திறந்து Ollie-ஐ மீண்டும் தட்டுங்கள்.", "Files இல் {} பொருந்தும் முடிவு தெரியவில்லை."),
+            "te-IN": ("Filesలో {} వెతుకుతున్నాను.", "{} కోసం Files శోధన తెరుస్తున్నాను.", "{} తెరిచాను.", "Files తెరిచి ఉంది, కానీ Search కనిపించడం లేదు. Search తెరిచి Ollieని మళ్లీ నొక్కండి.", "Filesలో {} సరిపోలే ఫలితం కనిపించలేదు."),
+            "mr-IN": ("Files मध्ये {} शोधत आहे.", "{} साठी Files शोध उघडत आहे.", "{} उघडले.", "Files उघडले आहे, पण Search दिसत नाही. Search उघडून Ollie ला पुन्हा टॅप करा.", "Files मध्ये {} शी जुळणारा निकाल दिसत नाही."),
+            "bn-IN": ("Files-এ {} খুঁজছি।", "{}-এর জন্য Files সার্চ খুলছি।", "{} খুলেছি।", "Files খোলা আছে, কিন্তু Search দেখা যাচ্ছে না। Search খুলে Ollie-কে আবার ট্যাপ করুন।", "Files-এ {}-এর সঙ্গে মেলে এমন ফল দেখা যাচ্ছে না।"),
+            "gu-IN": ("Files માં {} શોધી રહ્યો છું.", "{} માટે Files શોધ ખોલું છું.", "{} ખોલ્યું.", "Files ખુલ્લી છે, પણ Search દેખાતું નથી. Search ખોલીને Ollie ને ફરી ટૅપ કરો.", "Files માં {} સાથે મેળ ખાતું પરિણામ દેખાતું નથી."),
+            "kn-IN": ("Files ನಲ್ಲಿ {} ಹುಡುಕುತ್ತಿದ್ದೇನೆ.", "{} ಗಾಗಿ Files ಹುಡುಕಾಟ ತೆರೆಯುತ್ತಿದ್ದೇನೆ.", "{} ತೆರೆದಿದ್ದೇನೆ.", "Files ತೆರೆದಿದೆ, ಆದರೆ Search ಕಾಣುತ್ತಿಲ್ಲ. Search ತೆರೆದು Ollie ಅನ್ನು ಮತ್ತೆ ಟ್ಯಾಪ್ ಮಾಡಿ.", "Files ನಲ್ಲಿ {} ಹೊಂದುವ ಫಲಿತಾಂಶ ಕಾಣುತ್ತಿಲ್ಲ."),
+            "ml-IN": ("Files-ൽ {} തിരയുന്നു.", "{}-നായി Files തിരച്ചിൽ തുറക്കുന്നു.", "{} തുറന്നു.", "Files തുറന്നിട്ടുണ്ട്, പക്ഷേ Search കാണുന്നില്ല. Search തുറന്ന് Ollie വീണ്ടും ടാപ്പ് ചെയ്യൂ.", "Files-ൽ {} പൊരുത്തമുള്ള ഫലം കാണുന്നില്ല."),
+            "pa-IN": ("Files ਵਿੱਚ {} ਲੱਭ ਰਿਹਾ ਹਾਂ।", "{} ਲਈ Files ਦੀ ਖੋਜ ਖੋਲ੍ਹ ਰਿਹਾ ਹਾਂ।", "{} ਖੋਲ੍ਹ ਦਿੱਤਾ।", "Files ਖੁੱਲ੍ਹੀ ਹੈ, ਪਰ Search ਨਹੀਂ ਦਿੱਸਦਾ। Search ਖੋਲ੍ਹ ਕੇ Ollie ਨੂੰ ਫਿਰ ਟੈਪ ਕਰੋ।", "Files ਵਿੱਚ {} ਨਾਲ ਮਿਲਦਾ ਨਤੀਜਾ ਨਹੀਂ ਦਿੱਸਿਆ।"),
+            "od-IN": ("Files ରେ {} ଖୋଜୁଛି।", "{} ପାଇଁ Files ର ସନ୍ଧାନ ଖୋଲୁଛି।", "{} ଖୋଲିଦେଲି।", "Files ଖୋଲା ଅଛି, କିନ୍ତୁ Search ଦେଖାଯାଉନାହିଁ। Search ଖୋଲି Ollie କୁ ପୁଣି ଟ୍ୟାପ୍ କରନ୍ତୁ।", "Files ରେ {} ସହ ମେଳ ଖାଉଥିବା ଫଳ ଦେଖାଯାଉନାହିଁ।"),
+        }
+        selected = phrases.get(language_code, phrases["en-IN"])
+        return selected[{"searching": 0, "open_search": 1, "opened": 2, "no_search": 3, "no_result": 4}[kind]].format(value)
+    return phrases[kind].format(value)
+
+
+def _file_search_query(goal: str) -> str | None:
+    filename = re.search(rf"(?i)(?<![\w.-])([A-Za-z0-9][A-Za-z0-9_.-]{{0,99}}\.(?:{FILE_EXTENSION}))(?![\w])", goal)
+    has_search_intent = bool(FILE_SEARCH_VERB.search(goal))
+    if filename and has_search_intent:
+        return filename.group(1)
+    if has_search_intent and re.search(r"aadhaar|aadhar|adhar|आधार", goal, re.IGNORECASE):
+        return "Aadhaar card" if re.search(r"card|कार्ड|car\b", goal, re.IGNORECASE) else "Aadhaar"
+    for pattern, label in (
+        (r"pan\s*card|पैन\s*कार्ड", "PAN card"),
+        (r"passport|पासपोर्ट", "passport"),
+        (r"prescription|medicine|दवा|पर्ची", "prescription"),
+        (r"bill|बिल", "bill"),
+    ):
+        if re.search(pattern, goal, re.IGNORECASE):
+            return label
+    if FILE_SEARCH_VERB.search(goal) and re.search(r"\bfiles?\b|document|दस्तावेज", goal, re.IGNORECASE):
+        match = re.search(r"(?:find|search|look for|dhundh|dhoondh|khoj)\s+(?:for\s+)?(.+?)(?:\s+(?:in|inside)\s+(?:my\s+)?files?)?$", goal, re.IGNORECASE)
+        return match.group(1).strip(" .,!?।\"'")[:100] if match else "file"
+    return None
+
+
+def _is_files_package(current_package: str | None) -> bool:
+    return bool(current_package and re.search(r"files|filemanager|documentsui|documentui", current_package, re.IGNORECASE))
+
+
 def _file_search_request(goal: str, current_package: str | None) -> str | None:
-    if not re.search(r"\b(find|search|look for|dhundh|dhoondh|khoj|ढूंढ|खोज|खोजो|தேடு|వెతుకు)\b|ढूंढ|खोज", goal, re.IGNORECASE):
-        return None
-    if not re.search(r"aadhaar|aadhar|आधार|pan card|passport|document|file|bill|prescription|दस्तावेज", goal, re.IGNORECASE):
-        return None
-    if current_package and re.search(r"files|filemanager|documentsui|documentui", current_package, re.IGNORECASE):
+    if _file_search_query(goal) is None or _is_files_package(current_package):
         return None
     return "Files"
+
+
+def _file_search_submitted(query: str, step_history: list[Any] | None) -> bool:
+    for step in step_history or []:
+        if not isinstance(step, dict) or step.get("action") != "type":
+            continue
+        if step.get("status") == "control_not_found":
+            continue
+        if query.casefold() in str(step.get("input_text") or "").casefold():
+            return True
+    return False
+
+
+def _file_search_next_action(
+    goal: str, query: str, ui_nodes: list[Any] | dict[str, Any] | None,
+    language_code: str, language_style: str,
+) -> PlannedAction | None:
+    nodes = ui_nodes if isinstance(ui_nodes, list) else (ui_nodes or {}).get("nodes", [])
+    if not isinstance(nodes, list):
+        return None
+    search_fields: list[dict[str, Any]] = []
+    search_buttons: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("visible") is False or node.get("enabled") is False:
+            continue
+        label = " ".join(str(node.get(key) or "") for key in ("text", "contentDescription", "hint", "resource_id", "resourceId", "id"))
+        if not re.search(r"search|find|look for|खोज|ढूंढ|தேடு|వెతుకు", label, re.IGNORECASE):
+            continue
+        if node.get("editable"):
+            search_fields.append(node)
+        elif node.get("clickable"):
+            search_buttons.append(node)
+    if search_fields:
+        node = search_fields[0]
+        label = str(node.get("hint") or node.get("text") or node.get("contentDescription") or "Search files")
+        return PlannedAction(
+            action=NextAction.TYPE, target_node_id=str(node.get("id") or "") or None,
+            target_text=label, input_text=query, submit_search=True,
+            is_terminal=False, requires_confirmation=False,
+            spoken_reply=_file_search_reply("searching", query, language_code, language_style), reasoning_short="Typed the requested file name into the visible Files search field.",
+        )
+    if search_buttons:
+        node = search_buttons[0]
+        label = str(node.get("text") or node.get("contentDescription") or node.get("hint") or "Search")
+        return PlannedAction(
+            action=NextAction.TAP, target_node_id=str(node.get("id") or "") or None,
+            target_text=label, is_terminal=False, requires_confirmation=False,
+            spoken_reply=_file_search_reply("open_search", query, language_code, language_style), reasoning_short="Opened the visible Files search control.",
+        )
+    return None
+
+
+def _file_search_result_action(
+    query: str, ui_nodes: list[Any] | dict[str, Any] | None,
+    language_code: str, language_style: str, step_history: list[Any] | None,
+) -> PlannedAction | None:
+    nodes = ui_nodes if isinstance(ui_nodes, list) else (ui_nodes or {}).get("nodes", [])
+    if not isinstance(nodes, list):
+        return None
+    normalized_query = re.sub(r"[^a-z0-9]", "", query.casefold())
+    terms = [term for term in re.findall(r"[a-z0-9]+", query.casefold()) if term not in {"card", "file", "document"}]
+    by_id = {str(node.get("id")): node for node in nodes if isinstance(node, dict) and node.get("id")}
+    candidates: list[tuple[dict[str, Any], str]] = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("visible") is False or node.get("enabled") is False or node.get("editable"):
+            continue
+        display = " ".join(str(node.get(key) or "") for key in ("text", "contentDescription", "hint")).strip()
+        compact = re.sub(r"[^a-z0-9]", "", display.casefold())
+        if not compact:
+            continue
+        exact_filename = bool(re.search(r"\.[a-z0-9]{2,5}\b", query, re.IGNORECASE)) and normalized_query in compact
+        known_document = bool(terms) and any(term in compact for term in terms)
+        if exact_filename or known_document:
+            target = node
+            seen = {str(node.get("id") or "")}
+            for _ in range(4):
+                if target.get("clickable"):
+                    break
+                parent_id = str(target.get("parent_id") or "")
+                if not parent_id or parent_id in seen or parent_id not in by_id:
+                    target = {}
+                    break
+                seen.add(parent_id)
+                target = by_id[parent_id]
+            if target.get("clickable"):
+                candidates.append((target, display or query))
+    if not candidates:
+        return None
+    node, label = candidates[0]
+    already_tapped = any(
+        isinstance(step, dict) and step.get("action") == "tap"
+        and str(step.get("target_text") or "").casefold() == label.casefold()
+        and step.get("status") != "control_not_found"
+        for step in step_history or []
+    )
+    if already_tapped:
+        return PlannedAction(action=NextAction.DONE, is_terminal=True, requires_confirmation=False,
+                             spoken_reply=_file_search_reply("opened", label, language_code, language_style), reasoning_short="The matching file was already opened.")
+    return PlannedAction(
+        action=NextAction.TAP, target_node_id=str(node.get("id") or "") or None,
+        target_text=label[:160], is_terminal=False, requires_confirmation=False,
+        spoken_reply=_file_search_reply("opened", label, language_code, language_style), reasoning_short="Opened the visible file matching the requested search.",
+    )
 
 
 def _deterministic_safe_action(
@@ -759,6 +923,34 @@ def _safe_plan(
 
     if is_show_me_goal(goal):
         return _show_me_next_step(plan, goal, current_package, language_code, language_style, ui_nodes)
+
+    file_query = _file_search_query(goal)
+    if file_query:
+        history = step_history or []
+        if not _is_files_package(current_package):
+            return PlannedAction(
+                action=NextAction.OPEN_APP, target_text="Files", requires_confirmation=False,
+                is_terminal=False, spoken_reply=_app_open_reply("Files", language_code, language_style),
+                reasoning_short="Kept a requested local file search inside the Android Files app.",
+            )
+        if not _file_search_submitted(file_query, history):
+            next_file_step = _file_search_next_action(goal, file_query, ui_nodes, language_code, language_style)
+            if next_file_step:
+                return next_file_step
+            return PlannedAction(
+                action=NextAction.ASK_CONFIRMATION, is_terminal=False, requires_confirmation=False,
+                spoken_reply=_file_search_reply("no_search", "", language_code, language_style),
+                reasoning_short="The current Files screen does not expose a searchable control.",
+            )
+        result_step = _file_search_result_action(file_query, ui_nodes, language_code, language_style, history)
+        if result_step:
+            return result_step
+        if plan.action in {NextAction.OPEN_APP, NextAction.OPEN_URL, NextAction.SEARCH_YOUTUBE, NextAction.WEB_SEARCH}:
+            return PlannedAction(
+                action=NextAction.DONE, is_terminal=True, requires_confirmation=False,
+                spoken_reply=_file_search_reply("no_result", file_query, language_code, language_style),
+                reasoning_short="Blocked unrelated navigation after a local file search.",
+            )
 
     deterministic = _deterministic_safe_action(goal, language_code, language_style, current_package)
     if deterministic:

@@ -1,5 +1,6 @@
 package ai.ollie.app
 
+import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,12 +23,25 @@ internal suspend fun OllieAccessibilityService.awaitScreen(timeout: Long, predic
 
 internal suspend fun OllieAccessibilityService.verifyAction(
     plan: JSONObject, before: JSONObject?, expectedPackage: String?,
+    clickVersion: Long? = null, expectedBounds: Rect? = null,
 ): Boolean {
     val action = plan.optString("action")
     val id = plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" }
     val old = id?.let { recordedTarget(it) }
     val previous = ScreenIndex.signature(before)
     val input = plan.optString("input_text")
+    if (action == "tap" && clickVersion != null && expectedBounds != null) {
+        val clickPackage = expectedPackage ?: before?.optString("package")?.takeUnless { it.isBlank() }
+        val clicked = awaitScreen(2200) {
+            val observation = lastClick ?: return@awaitScreen false
+            observation.sequence > clickVersion &&
+                (clickPackage == null || observation.packageName == clickPackage) &&
+                (Rect.intersects(expectedBounds, observation.bounds) ||
+                    expectedBounds.contains(observation.bounds.centerX(), observation.bounds.centerY()) ||
+                    observation.bounds.contains(expectedBounds.centerX(), expectedBounds.centerY()))
+        }
+        if (clicked) return true
+    }
     if (action == "type" && id != null) {
         fun matches() = requeryTarget(id, old, editable = true)?.let {
             NodeMatching.verifiedType(input, it.text?.toString().orEmpty())

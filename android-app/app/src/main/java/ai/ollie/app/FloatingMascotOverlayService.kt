@@ -753,7 +753,7 @@ class FloatingMascotOverlayService : Service() {
                 }
                 if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
                 hideSpotlight()
-                val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null))
+                val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null, clickVersion, bounds))
                 if (!verified) {
                     setTaskBusy(false); setState("Paused safely")
                     addActivity("Ollie paused", "The highlighted step was not verified")
@@ -775,6 +775,8 @@ class FloatingMascotOverlayService : Service() {
         val expectedPackage = if (action == "open_app") AppResolution(this).resolve(
             plan.optString("package_name").takeUnless { it.isBlank() || it == "null" } ?: plan.optString("target_text")
         ) else null
+        val clickVersion = if (action == "tap") service?.lastClick?.sequence ?: 0L else null
+        val expectedBounds = if (action == "tap") service?.boundsForProposedAction(plan) else null
         val bound = action !in setOf("tap", "type", "scroll") ||
             service?.bindTarget(plan, action == "type") != null
         if (bound && action !in setOf("tap", "type", "scroll")) {
@@ -820,7 +822,7 @@ class FloatingMascotOverlayService : Service() {
             setTaskBusy(false); setState("Cannot verify without screen access"); return
         }
         coordinator.observe(generation) {
-            val verified = service.verifyAction(plan, before, expectedPackage)
+            val verified = service.verifyAction(plan, before, expectedPackage, clickVersion, expectedBounds)
             if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
             if (!verified) {
                 setTaskBusy(false); setState("Action could not be verified")
@@ -914,13 +916,13 @@ class FloatingMascotOverlayService : Service() {
     private fun playFirstThenFinish(generation: Long, attempt: Int, query: String) {
         handler.postDelayed({
             if (generation != taskGeneration || taskCancelled) return@postDelayed
-            if (OllieAccessibilityService.current()?.tapFirstYoutubeResult() == true) {
+            if (OllieAccessibilityService.current()?.tapFirstYoutubeResult(query) == true) {
                 addActivity("Played the first YouTube result", "From your search for $query")
                 setTaskBusy(false); setState("All set")
                 speakText(GoalPhrases.completion(currentGoal, currentLanguage, currentLanguageStyle), generation)
-            } else if (attempt < 7) playFirstThenFinish(generation, attempt + 1, query)
+            } else if (attempt < 19) playFirstThenFinish(generation, attempt + 1, query)
             else { setTaskBusy(false); setState("Open the first video to continue") }
-        }, 275)
+        }, 500)
     }
 
     private fun showConfirmation(plan: JSONObject) {

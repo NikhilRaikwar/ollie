@@ -1,7 +1,10 @@
 package ai.ollie.app
 
+import kotlinx.coroutines.flow.first
 import android.app.Notification
+import kotlinx.coroutines.flow.first
 import android.app.NotificationChannel
+import kotlinx.coroutines.flow.first
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -57,6 +60,8 @@ class FloatingMascotOverlayService : Service() {
     private var floatAnimator: ObjectAnimator? = null
     private var confirmationView: LinearLayout? = null
     private var pendingAction: JSONObject? = null
+    private var retryActionKey: String? = null
+    private var goalState: GoalState? = null
     private var currentGoal: String = ""
     private var currentLanguage: String = "unknown"
     private var currentLanguageStyle: String = "natural"
@@ -405,6 +410,18 @@ class FloatingMascotOverlayService : Service() {
     private fun beginTranscript(text: String, detectedLanguage: String) {
         val goal = text.trim()
         if (goal.isEmpty()) { setTaskBusy(false); setState("Ready"); return }
+        val pending = goalState
+        val explicitNewTask = Regex("\\b(stop|ruk|ruko|cancel|kholo|open|whatsapp|gmail|youtube)\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal)
+        if (pending?.awaitingAnswerFor != null && !explicitNewTask && pending.answer(goal)) {
+            val generation = coordinator.interrupt()
+            taskCancelled = false
+            listeningPill?.visibility = View.GONE
+            setTaskBusy(true)
+            runGoalForm(pending, generation)
+            return
+        }
+        goalState = null
+        retryActionKey = null
         val generation = coordinator.interrupt()
         taskCancelled = false
         currentGoal = goal
@@ -433,15 +450,73 @@ class FloatingMascotOverlayService : Service() {
             speakText(local.optString("spoken_reply"), generation)
             return
         }
+        goalState = GoalState(goal)
+        val formRequest = !taskShowMe && Regex("gmail|whats\\s*app|e-?mail|\\bmail\\b|ईमेल|व्हाट्सएप", RegexOption.IGNORE_CASE).containsMatchIn(goal) &&
+            Regex("draft|mail|message|msg|likh|bhej|send|compose|लिख|भेज", RegexOption.IGNORE_CASE).containsMatchIn(goal)
+        if (formRequest) {
+            BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation) { result ->
+                if (generation != taskGeneration || taskCancelled) return@goal
+                val plan = result.getOrNull()
+                if (plan != null) {
+                    val state = GoalState.fromPlan(goal, plan)
+                    if ((state.intent == "draft_email" && state.targetApp.equals("gmail", true)) ||
+                        (state.intent == "send_message" && state.targetApp.equals("whatsapp", true))) {
+                        goalState = state
+                        if (state.slots["to"] != null || state.slots["contact"] != null) speakText(plan.optString("spoken_reply"), generation)
+                        runGoalForm(state, generation)
+                        return@goal
+                    }
+                }
+                requestInitialPlan(goal, generation)
+            }
+        } else requestInitialPlan(goal, generation)
+    }
+
+    private fun runGoalForm(state: GoalState, generation: Long) {
+        val access = OllieAccessibilityService.current()
+        if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
+        coordinator.runCurrent(generation) {
+            val result = GoalFormRunner(access, state, currentLanguage, currentLanguageStyle, { coordinator.isCurrent(generation) && !taskCancelled }) {
+                if (coordinator.isCurrent(generation)) setState(it)
+            }.run()
+            if (!coordinator.isCurrent(generation)) return@runCurrent
+            when (result) {
+                FormResult.Complete -> {
+                    finishedReply = true
+                    setTaskBusy(false); setState("All set")
+                    addActivity("Draft ready", "Your requested text is ready for review")
+                    speakText(GoalPhrases.text("complete", currentLanguage, currentLanguageStyle), generation)
+                }
+                is FormResult.NeedInput -> {
+                    setTaskBusy(false)
+                    setState("Listening…")
+                    listeningPill?.text = result.prompt
+                    listeningPill?.visibility = View.VISIBLE
+                    speakText(result.prompt, generation)
+                }
+                FormResult.ConfirmSend -> {
+                    val proposal = JSONObject().put("action", "tap").put("target_text", "Send")
+                        .put("requires_confirmation", true).put("is_terminal", true)
+                        .put("spoken_reply", "Your draft is ready. Confirm before sending.")
+                    acceptPlan(proposal, history, state.stepCount, null)
+                }
+                is FormResult.Blocked -> {
+                    setTaskBusy(false); setState("Needs your help")
+                    addActivity("Ollie paused", result.message)
+                }
+            }
+        }
+    }
+
+    private fun requestInitialPlan(goal: String, generation: Long) {
         val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow() ?: JSONObject().put("nodes", JSONArray())
         BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
-            snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle) { result ->
+            snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle,
+            goalState?.toJson(), generation) { result ->
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
-                // The action proceeds immediately. Speech is requested independently.
                 acceptPlan(plan, history, 0, null)
-                val reply = plan.optString("spoken_reply")
-                if (!taskCancelled) speakText(reply, generation)
+                if (!taskCancelled) speakText(plan.optString("spoken_reply"), generation)
             }.onFailure { setTaskBusy(false); setState("Could not understand the request") }
         }
     }
@@ -480,8 +555,11 @@ class FloatingMascotOverlayService : Service() {
             addActivity(doneActivity(currentGoal))
             return
         }
+        if (goalState?.takeStep() == false) { setTaskBusy(false); setState("Task limit reached"); return }
         val tuple = actionKey(plan)
-        if (steps.length() > 0 && steps.optJSONObject(steps.length() - 1)?.optString("key") == tuple) {
+        val retryAllowed = retryActionKey == tuple
+        if (retryAllowed) retryActionKey = null
+        if (!retryAllowed && steps.length() > 0 && steps.optJSONObject(steps.length() - 1)?.optString("key") == tuple) {
             setTaskBusy(false)
             setState("Please choose the next step yourself")
             addActivity("Ollie paused", "The same step was proposed twice")
@@ -520,6 +598,7 @@ class FloatingMascotOverlayService : Service() {
             addActivity("Showed the next control", "Tap the highlighted control to continue")
             return
         }
+        goalState?.rememberScreen(windowKey(before))
         val success = executeNativeAction(plan) || service?.executeProposedAction(plan, userConfirmed = false) == true
         if (!success && service == null && action !in setOf("open_url", "search_youtube", "web_search", "open_app")) {
             setTaskBusy(false)
@@ -528,11 +607,31 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         if (!success) {
+            val state = goalState
+            if (service != null && state != null && state.recoveryCount < 2 && state.canStep()) {
+                state.recoveryCount++
+                steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text"))
+                    .put("status", "control_not_found"))
+                val generation = taskGeneration
+                setState("Waiting…")
+                handler.postDelayed({
+                    if (generation != taskGeneration || taskCancelled) return@postDelayed
+                    val snapshot = service.snapshotActiveWindow()
+                    BackendClient.plan(baseUrl, currentGoal, currentLanguage, snapshot.optString("package"),
+                        snapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, state.toJson(), generation) { result ->
+                        if (generation != taskGeneration || taskCancelled) return@plan
+                        result.onSuccess { acceptPlan(it, steps, step + 1, null) }
+                            .onFailure { setTaskBusy(false); setState("Ollie paused safely") }
+                    }
+                }, 400)
+                return
+            }
             setTaskBusy(false)
             setState("I couldn’t find that control")
             addActivity("Ollie paused", "That control wasn’t visible on the current screen")
             return
         }
+        goalState?.completedSubgoals?.add("step_${step + 1}")
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text")).put("input_text", plan.optString("input_text")).put("key", tuple).put("reasoning_short", plan.optString("reasoning_short")))
         addActivity(actionActivity(plan), "Step ${step + 1} of your request")
         if (plan.optBoolean("is_terminal")) {
@@ -545,7 +644,7 @@ class FloatingMascotOverlayService : Service() {
             }
             return
         }
-        if (step >= 5) {
+        if (step >= 17) {
             setTaskBusy(false)
             setState("Paused safely")
             return
@@ -560,7 +659,7 @@ class FloatingMascotOverlayService : Service() {
             }
             val activeService = OllieAccessibilityService.current()
             if (activeService == null) { setTaskBusy(false); setState("Turn on access"); return@waitForWindowChange }
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, goalState?.toJson(), generation) { result ->
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
@@ -577,17 +676,46 @@ class FloatingMascotOverlayService : Service() {
         plan.optString("action"), plan.optString("target_text"), plan.optString("input_text"),
     )
 
-    private fun windowKey(snapshot: JSONObject?) =
-        snapshot?.let { it.optString("package") + "|" + it.optString("window") + "|" + it.optJSONArray("nodes")?.toString().orEmpty().hashCode() }.orEmpty()
+    private fun windowKey(snapshot: JSONObject?): String {
+        if (snapshot == null) return ""
+        val nodes = snapshot.optJSONArray("nodes")
+        val labels = (0 until (nodes?.length() ?: 0)).mapNotNull { index ->
+            nodes?.optJSONObject(index)?.let { node ->
+                listOf("id", "className", "text", "contentDescription", "hint").joinToString("|") { key ->
+                    node.optString(key).lowercase().replace(Regex("\\b\\d{1,2}:\\d{2}(:\\d{2})?\\b"), "<time>").trim()
+                }
+            }
+        }.sorted().joinToString("\n")
+        return snapshot.optString("package") + "|" + snapshot.optString("window") + "|" + labels.hashCode()
+    }
 
     private fun waitForWindowChange(before: JSONObject?, generation: Long, attempt: Int, callback: (JSONObject?) -> Unit) {
-        handler.postDelayed({
-            if (generation != taskGeneration || taskCancelled) return@postDelayed
-            val current = OllieAccessibilityService.current()?.snapshotActiveWindow()
-            if (current != null && current.optString("package").isNotBlank() && windowKey(current) != windowKey(before)) callback(current)
-            else if (attempt >= 7) callback(null)
-            else waitForWindowChange(before, generation, attempt + 1, callback)
-        }, 275)
+        coordinator.observe(generation) {
+            val access = OllieAccessibilityService.current()
+            if (access == null) { callback(null); return@observe }
+            val changed = kotlinx.coroutines.withTimeoutOrNull(8000) {
+                while (true) {
+                    if (!coordinator.isCurrent(generation) || taskCancelled) return@withTimeoutOrNull null
+                    val snapshot = access.snapshotActiveWindow()
+                    if (snapshot.optString("package").isNotBlank() && windowKey(snapshot) != windowKey(before))
+                        return@withTimeoutOrNull snapshot
+                    val version = access.uiEvents.value
+                    kotlinx.coroutines.withTimeoutOrNull(250) { access.uiEvents.first { it != version } }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }
+            if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
+            if (changed != null) callback(changed)
+            else {
+                val state = goalState
+                if (state != null && state.recoveryCount < 2 && state.canStep()) {
+                    state.recoveryCount++
+                    retryActionKey = history.optJSONObject(history.length() - 1)?.optString("key")
+                    callback(access.snapshotActiveWindow())
+                } else callback(null)
+            }
+        }
     }
 
     private fun playFirstThenFinish(generation: Long, attempt: Int, query: String) {
@@ -710,6 +838,7 @@ class FloatingMascotOverlayService : Service() {
         if (succeeded) {
             pendingAction = null
             PendingActionController.clear()
+            if (pending.optBoolean("is_terminal")) { setTaskBusy(false); setState("All set"); addActivity("Completed your confirmed action"); return }
         addActivity("Sensitive step approved", "You confirmed this action")
             setState("Done")
             if (currentGoal.isNotBlank()) {
@@ -734,6 +863,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun cancelCurrentTask() {
+        goalState = null
         coordinator.interrupt()
         hideSpotlight()
         voiceCapture?.stop(); voiceCapture = null; voiceTurnActive = false
@@ -967,7 +1097,7 @@ class FloatingMascotOverlayService : Service() {
     private fun cleanActivity(text: String): String = Regex("com\\.[A-Za-z0-9_.]+|org\\.[A-Za-z0-9_.]+").replace(text, "the app").replace("ask_confirmation", "Needs your okay").take(90)
 
     private fun setTaskBusy(value: Boolean) {
-        if (!value) handler.postDelayed({ if (!taskBusy && !speaking && !voiceTurnActive) { voiceCapture?.stop(); voiceCapture = null } }, 5000)
+        if (!value) handler.postDelayed({ if (!taskBusy && !speaking && !voiceTurnActive && goalState?.awaitingAnswerFor == null) { voiceCapture?.stop(); voiceCapture = null } }, 5000)
         taskBusy = value
         stopPill?.visibility = if (value) View.VISIBLE else View.GONE
     }

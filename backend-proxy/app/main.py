@@ -17,6 +17,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .goal_planner import GoalPlan, GoalRequest, plan_goal
 from sarvamai import SarvamAI
 from sarvamai.environment import SarvamAIEnvironment
 
@@ -52,6 +53,7 @@ class NextAction(str, Enum):
     TAP = "tap"
     TYPE = "type"
     SCROLL = "scroll"
+    BACK = "back"
     OPEN_APP = "open_app"
     OPEN_URL = "open_url"
     SEARCH_YOUTUBE = "search_youtube"
@@ -69,6 +71,8 @@ class PlanRequest(BaseModel):
     current_package: str | None = Field(default=None, max_length=240)
     ui_nodes: list[Any] | dict[str, Any] = Field(default_factory=list)
     step_history: list[Any] = Field(default_factory=list)
+    goal_state: dict[str, Any] | None = None
+    generation_id: int = 0
     # Accept the Day 1 contract too so older local clients keep working.
     spoken_goal: str | None = Field(default=None, max_length=2000)
     accessibility_tree: dict[str, Any] | list[Any] | None = None
@@ -705,6 +709,7 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "If the user asks a how-to or information question, answer it directly with action=done and a helpful spoken_reply; "
         "never ask whether they want an explanation. Use action=ask_confirmation only to clarify genuinely missing information, "
         "not as a confirmation gate for a safe step. Never scroll to open an app, open a website, or search YouTube/Google. "
+        "Use back only to return from an unexpected screen. After a failed action, use the supplied goal_state and history to choose a different visible control. "
         "Never return scroll twice in a row; after one scroll, tap a visible control, type, or explain the next step. "
         "If an element is not visible or the app blocks accessibility (for example a locked folder or PIN screen), return done with clear step-by-step guidance in the user’s exact language. "
         "Use the exact detected language code and requested style for spoken_reply. "
@@ -722,12 +727,13 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
             "language_style": request.language_style,
             "current_package": request.current_package,
             "ui_nodes": request.ui_nodes,
-            "step_history": request.step_history[-6:],
+            "step_history": request.step_history[-12:],
+            "goal_state": request.goal_state,
         },
         ensure_ascii=False,
     )
     response = client.chat.completions_v2(
-        model=LLM_MODEL,
+        model=os.getenv("SARVAM_PLANNER_MODEL", "sarvam-105b-conversations"),
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
         response_format={
             "type": "json_schema",
@@ -805,6 +811,17 @@ def speech_to_text(
         raise HTTPException(status_code=502, detail="Saaras speech recognition failed. Check the audio format, key, and credits.") from None
 
 
+@app.post("/api/agent-goal", response_model=GoalPlan)
+def create_agent_goal(request: GoalRequest) -> GoalPlan:
+    try:
+        return plan_goal(sarvam_client(), request, _get_message_content)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="The task plan could not be prepared.") from None
+
+
+@app.post("/api/agent-step", response_model=PlanResponse)
 @app.post("/api/plan", response_model=PlanResponse)
 def plan_next_action(request: PlanRequest) -> PlanResponse:
     try:

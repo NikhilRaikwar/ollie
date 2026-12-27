@@ -1,0 +1,99 @@
+package ai.ollie.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal class GoalState(
+    val rawGoal: String,
+    val intent: String = "other",
+    val targetApp: String? = null,
+    val slots: MutableMap<String, String?> = mutableMapOf(),
+    val subgoals: List<String> = emptyList(),
+    val goalId: String = UUID.randomUUID().toString(),
+    var startedAt: Long = System.currentTimeMillis(),
+    val needsConfirmation: Boolean = false,
+) {
+    val completedSubgoals = linkedSetOf<String>()
+    val filledFields = linkedMapOf<String, String>()
+    val askedQuestions = linkedSetOf<String>()
+    val recentScreens = ArrayDeque<String>()
+    var stepCount = 0
+    var recoveryCount = 0
+    var awaitingAnswerFor: String? = null
+    private var waitingSince: Long? = null
+
+    fun canStep(now: Long = System.currentTimeMillis()) =
+        stepCount < MAX_STEPS && now - startedAt < MAX_MILLIS
+
+    fun takeStep(now: Long = System.currentTimeMillis()): Boolean {
+        if (!canStep(now)) return false
+        stepCount++
+        return true
+    }
+
+    fun verified(field: String, value: String, visible: String): Boolean {
+        if (!matchesValue(value, visible)) return false
+        filledFields[field] = value
+        return true
+    }
+
+    fun askOnce(field: String): Boolean {
+        if (!askedQuestions.add(field)) return false
+        awaitingAnswerFor = field
+        waitingSince = System.currentTimeMillis()
+        return true
+    }
+
+    fun answer(value: String): Boolean {
+        val field = awaitingAnswerFor ?: return false
+        if (value.isBlank()) return false
+        val slot = when (field) { "to_email" -> "to"; "contact_lookup" -> "contact"; else -> field }
+        slots[slot] = value.trim().replace(Regex("\\s+ko$", RegexOption.IGNORE_CASE), "").trim()
+        waitingSince?.let { startedAt += System.currentTimeMillis() - it }
+        waitingSince = null
+        awaitingAnswerFor = null
+        return true
+    }
+
+    fun rememberScreen(hash: String): Boolean {
+        val repeated = recentScreens.lastOrNull() == hash
+        if (recentScreens.size >= 4) recentScreens.removeFirst()
+        recentScreens.addLast(hash)
+        return repeated
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("goal_id", goalId).put("raw_goal", rawGoal).put("intent", intent)
+        .put("target_app", targetApp ?: JSONObject.NULL)
+        .put("slots", JSONObject(slots.mapValues { it.value ?: JSONObject.NULL }))
+        .put("subgoals", JSONArray(subgoals)).put("completed_subgoals", JSONArray(completedSubgoals.toList()))
+        .put("filled_fields", JSONObject(filledFields as Map<*, *>))
+        .put("asked_questions", JSONArray(askedQuestions.toList()))
+        .put("recent_screen_hashes", JSONArray(recentScreens.toList()))
+        .put("step_count", stepCount).put("recovery_count", recoveryCount)
+        .put("awaiting_answer_for", awaitingAnswerFor ?: JSONObject.NULL)
+
+    companion object {
+        const val MAX_STEPS = 18
+        const val MAX_MILLIS = 60_000L
+
+        fun matchesValue(expected: String, visible: String): Boolean {
+            fun normalize(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim()
+            return expected.isNotBlank() && normalize(visible).contains(normalize(expected))
+        }
+
+        fun fromPlan(raw: String, plan: JSONObject): GoalState {
+            val values = plan.optJSONObject("slots") ?: JSONObject()
+            val slots = mutableMapOf<String, String?>()
+            for (key in listOf("to", "cc", "subject", "body", "query", "message", "contact")) {
+                slots[key] = if (values.isNull(key)) null else values.optString(key).trim().ifBlank { null }
+            }
+            val goals = plan.optJSONArray("subgoals") ?: JSONArray()
+            return GoalState(raw, plan.optString("intent", "other"),
+                if (plan.isNull("target_app")) null else plan.optString("target_app"), slots,
+                (0 until goals.length()).map { goals.optString(it) },
+                needsConfirmation = plan.optBoolean("needs_confirmation_before_irreversible_action"))
+        }
+    }
+}

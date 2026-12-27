@@ -32,6 +32,12 @@ object BackendClient {
         requestJson("GET", "$baseUrl/health")
     }
 
+    fun goal(baseUrl: String, goal: String, language: String, style: String, generation: Long,
+             callback: (Result<JSONObject>) -> Unit) = async(callback) {
+        postJson("$baseUrl/api/agent-goal", JSONObject().put("goal", goal).put("language_code", language)
+            .put("language_style", style).put("generation_id", generation))
+    }
+
     fun plan(
         baseUrl: String,
         goal: String,
@@ -40,17 +46,20 @@ object BackendClient {
         uiNodes: JSONArray,
         stepHistory: JSONArray,
         languageStyle: String = "natural",
+        goalState: JSONObject? = null,
+        generation: Long = 0,
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback) {
         postJson(
-            "$baseUrl/api/plan",
+            "$baseUrl/api/agent-step",
             JSONObject()
                 .put("goal", goal)
                 .put("language_code", languageCode)
                 .put("language_style", languageStyle)
                 .put("current_package", currentPackage)
                 .put("ui_nodes", uiNodes)
-                .put("step_history", stepHistory),
+                .put("step_history", stepHistory)
+                .put("goal_state", goalState).put("generation_id", generation),
         )
     }
 

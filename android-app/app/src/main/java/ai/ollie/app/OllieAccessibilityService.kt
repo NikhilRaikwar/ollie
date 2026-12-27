@@ -23,7 +23,11 @@ class OllieAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    private val mutableUiEvents = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val uiEvents: kotlinx.coroutines.flow.StateFlow<Long> = mutableUiEvents
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null) mutableUiEvents.value = mutableUiEvents.value + 1
+    }
 
     override fun onInterrupt() = Unit
 
@@ -59,6 +63,8 @@ class OllieAccessibilityService : AccessibilityService() {
         val action = plan.optString("action")
         if (action == "ask_confirmation" || action == "done") return false
         if (plan.optBoolean("requires_confirmation") && !userConfirmed) return false
+
+        if (action == "back") return navigate("back")
 
         if (action == "open_app") {
             val requestedApp = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" }
@@ -101,7 +107,7 @@ class OllieAccessibilityService : AccessibilityService() {
         val targetId = plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" }
         val targetText = plan.optString("target_text").takeUnless { it.isBlank() || it == "null" }
         val targetBounds = plan.optJSONArray("target_bounds")
-        val target = findTarget(root, targetId, targetText, targetBounds)
+        val target = findTarget(root, targetId, targetText, targetBounds, action == "type")
         return when (action) {
             "tap" -> clickTarget(target)
             "type" -> {
@@ -127,21 +133,23 @@ class OllieAccessibilityService : AccessibilityService() {
     }
 
     private fun appendMeaningfulNodes(node: AccessibilityNodeInfo, output: JSONArray, depth: Int) {
-        if (output.length() >= 60 || depth > 20) return
+        if (output.length() >= 100 || depth > 20) return
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val resourceId = node.viewIdResourceName.orEmpty()
         val privateField = node.isPassword || resourceId.contains("password", true) || resourceId.contains("otp", true) || resourceId.contains("pin", true)
         val text = if (privateField) "[private field]" else node.text?.toString().orEmpty().take(180)
         val description = if (privateField) "" else node.contentDescription?.toString().orEmpty().take(180)
-        val useful = text.isNotBlank() || description.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable
-        if (useful && output.length() < 60) {
+        val hint = if (android.os.Build.VERSION.SDK_INT >= 26 && !privateField) node.hintText?.toString().orEmpty().take(120) else ""
+        val useful = hint.isNotBlank() || text.isNotBlank() || description.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable
+        if (useful && output.length() < 100) {
             output.put(
                 JSONObject()
                     .put("id", resourceId.take(160))
                     .put("text", text)
                     .put("contentDescription", description)
                     .put("className", node.className?.toString().orEmpty().take(100))
+                    .put("hint", hint).put("focused", node.isFocused).put("visible", node.isVisibleToUser).put("enabled", node.isEnabled)
                     .put("clickable", node.isClickable)
                     .put("editable", node.isEditable)
                     .put("scrollable", node.isScrollable)
@@ -149,39 +157,43 @@ class OllieAccessibilityService : AccessibilityService() {
             )
         }
         for (index in 0 until node.childCount) {
-            if (output.length() >= 60) break
+            if (output.length() >= 100) break
             val child = node.getChild(index) ?: continue
             appendMeaningfulNodes(child, output, depth + 1)
             child.recycle()
         }
     }
 
-    private fun findTarget(root: AccessibilityNodeInfo, targetId: String?, targetText: String?, targetBounds: JSONArray?): AccessibilityNodeInfo? {
+    private fun findTarget(root: AccessibilityNodeInfo, targetId: String?, targetText: String?, targetBounds: JSONArray?, preferEditable: Boolean = false): AccessibilityNodeInfo? {
         if (targetId.isNullOrBlank() && targetText.isNullOrBlank() && (targetBounds == null || targetBounds.length() < 4)) return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        val candidates = ArrayList<AccessibilityNodeInfo>()
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
         queue.add(root)
-        while (queue.isNotEmpty()) {
+        while (queue.isNotEmpty() && candidates.size < 500) {
             val node = queue.removeFirst()
-            val nodeId = node.viewIdResourceName.orEmpty()
-            val label = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).joinToString(" ")
-            val idMatch = !targetId.isNullOrBlank() && (nodeId.equals(targetId, true) || nodeId.endsWith(":id/$targetId", true))
-            val textMatch = !targetText.isNullOrBlank() && label.contains(targetText, ignoreCase = true)
-            if (idMatch || textMatch) return node
-            candidates.add(node)
-            for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
+            val id = node.viewIdResourceName.orEmpty()
+            val label = node.formLabel().trim().lowercase()
+            val target = targetText?.trim()?.lowercase().orEmpty()
+            val idMatch = !targetId.isNullOrBlank() && (id.equals(targetId, true) || id.endsWith(":id/$targetId", true))
+            val score = when {
+                idMatch -> 100
+                target.isNotEmpty() && label == target -> 70
+                target.length >= 4 && label.contains(target) -> 35
+                else -> 0
+            }
+            if (node.isVisibleToUser && node.isEnabled) {
+                val bounds = Rect().also(node::getBoundsInScreen)
+                val expected = if (targetBounds != null && targetBounds.length() >= 4)
+                    Rect(targetBounds.optInt(0), targetBounds.optInt(1), targetBounds.optInt(2), targetBounds.optInt(3)) else null
+                val overlap = expected != null && !bounds.isEmpty && Rect.intersects(bounds, expected)
+                if (score > 0 || overlap) {
+                    val role = if (preferEditable && node.isEditable) 20 else if (!preferEditable && node.isClickable) 10 else 0
+                    candidates += node to (score + role + if (overlap) 5 else 0)
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
         }
-        if (targetBounds == null || targetBounds.length() < 4) return null
-        val expected = Rect(targetBounds.optInt(0), targetBounds.optInt(1), targetBounds.optInt(2), targetBounds.optInt(3))
-        if (expected.isEmpty) return null
-        return candidates
-            .map { node -> node to Rect().also(node::getBoundsInScreen) }
-            .filter { (_, bounds) -> !bounds.isEmpty && Rect.intersects(bounds, expected) }
-            .minByOrNull { (_, bounds) ->
-                val dx = (bounds.centerX() - expected.centerX()).toLong()
-                val dy = (bounds.centerY() - expected.centerY()).toLong()
-                dx * dx + dy * dy
-            }?.first
+        return candidates.maxByOrNull { it.second }?.first
     }
 
     fun resolveLauncherPackage(requested: String): String? {

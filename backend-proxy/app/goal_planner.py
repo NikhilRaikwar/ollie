@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import os
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GoalSlots(StrictModel):
+    to: str | None
+    cc: str | None
+    subject: str | None
+    body: str | None
+    query: str | None
+    message: str | None
+    contact: str | None
+
+
+class GoalPlan(StrictModel):
+    intent: Literal["draft_email", "send_message", "search", "open_app", "read_screen", "question", "other"]
+    target_app: str | None
+    target_package: str | None
+    slots: GoalSlots
+    subgoals: list[str]
+    missing_required_slots: list[str]
+    needs_confirmation_before_irreversible_action: bool
+    language_code: str
+    language_style: str
+    spoken_reply: str
+
+
+class GoalRequest(StrictModel):
+    goal: str = Field(min_length=1, max_length=2000)
+    language_code: str = "en-IN"
+    language_style: str = "natural"
+    generation_id: int = 0
+
+
+def plan_goal(client, request: GoalRequest, get_content) -> GoalPlan:
+    instructions = (
+        "Interpret the whole Android task once. Return the exact schema. "
+        "Recognize Hindi, Hinglish and regional languages. Preserve dictated facts and language. "
+        "For email drafts use draft_email and gmail, with to, a short subject and body. Use gmail for an unspecified mail app. "
+        "For WhatsApp messages use send_message and whatsapp, with contact and message. "
+        "Never invent contact addresses or facts. A name is a valid recipient to look up. "
+        "For a draft only the recipient is required. Ask for a missing recipient once. "
+        "Drafting or typing never sends. If the user explicitly asks to send, include stop_before_send "
+        "and set needs_confirmation_before_irreversible_action=true. For drafts or messages merely typed, set it false. Use app-specific subgoals in order. "
+        "Keep spoken_reply short and natural in the user's language and style."
+    )
+    response = client.chat.completions_v2(
+        model=os.getenv("SARVAM_PLANNER_MODEL", "sarvam-105b-conversations"),
+        messages=[
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": request.model_dump_json()},
+        ],
+        response_format={"type": "json_schema", "json_schema": {
+            "name": "ollie_goal", "strict": True, "schema": GoalPlan.model_json_schema()
+        }},
+        max_tokens=800,
+    )
+    return GoalPlan.model_validate_json(get_content(response))

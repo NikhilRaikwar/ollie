@@ -2,15 +2,17 @@ package ai.ollie.app
 
 import kotlinx.coroutines.flow.first
 import android.app.Notification
-import kotlinx.coroutines.flow.first
 import android.app.NotificationChannel
-import kotlinx.coroutines.flow.first
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.PointF
+import android.graphics.Rect
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -47,7 +49,7 @@ class FloatingMascotOverlayService : Service() {
     private var bubble: FrameLayout? = null
     private var stateLabel: TextView? = null
     private var menu: LinearLayout? = null
-    private var stopPill: TextView? = null
+    private var stagePill: TaskStagePill? = null
     private var dismissTarget: TextView? = null
     private var dismissTargetParams: WindowManager.LayoutParams? = null
     private var dismissHover = false
@@ -79,7 +81,7 @@ class FloatingMascotOverlayService : Service() {
     private var lastSpoken = ""
     private var taskShowMe = false
     private var spotlight: View? = null
-    private var listeningPill: TextView? = null
+    private var pointer: OlliePointerView? = null
     private var finishedReply = false
     private var dragged = false
     private var longPressed = false
@@ -123,6 +125,7 @@ class FloatingMascotOverlayService : Service() {
     override fun onDestroy() {
         voiceCapture?.stop(); voiceCapture = null
         hideSpotlight()
+        hidePointer()
         taskCancelled = true
         handler.removeCallbacks(longPressAction)
         stopRecorder(delete = true)
@@ -183,28 +186,10 @@ class FloatingMascotOverlayService : Service() {
         }
         val rootLayout = LinearLayout.LayoutParams(size, size)
         bubbleRow.addView(button, rootLayout)
-        val stop = TextView(this).apply {
-            text = "Stop"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt())
-            background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = dp(18).toFloat() }
-            setPadding(dp(14), dp(7), dp(14), dp(7))
-            visibility = if (taskBusy) View.VISIBLE else View.GONE
-            setOnClickListener { cancelCurrentTask() }
-        }
-        stopPill = stop
-        bubbleRow.addView(stop, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(7) })
-        listeningPill = TextView(this).apply {
-            text = "Listening… (tap again when done)"
-            textSize = 12f
-            setTextColor(0xFF263744.toInt())
-            background = GradientDrawable().apply { setColor(0xFFE0F5FF.toInt()); cornerRadius = dp(18).toFloat() }
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            visibility = View.GONE
-        }
-        bubbleRow.addView(listeningPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(5) })
+        rootView.gravity = Gravity.START
         rootView.addView(bubbleRow)
+        stagePill = TaskStagePill(this) { cancelCurrentTask() }
+        rootView.addView(stagePill, LinearLayout.LayoutParams(dp(230), LinearLayout.LayoutParams.WRAP_CONTENT))
 
         val menuView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -329,6 +314,7 @@ class FloatingMascotOverlayService : Service() {
         taskCancelled = false
         finishedReply = false
         hideSpotlight()
+        hidePointer()
         stopAudio()
         removeConfirmation()
         pendingAction = null
@@ -351,15 +337,23 @@ class FloatingMascotOverlayService : Service() {
                     taskCancelled = true
                     stopAudio()
                     hideSpotlight()
+                    hidePointer()
                     setTaskBusy(false)
                 }
                 setState("Listening…")
             }
+            override fun streamStatus(ready: Boolean) {
+                if (current() && voiceTurnActive && !taskBusy && !speaking) {
+                    setState(if (ready) "Listening…" else "Listening…")
+                    if (!ready) stagePill?.transcript = "Live captions unavailable. Using recorded voice."
+                }
+            }
             override fun partial(text: String) {
                 if (current() && text.isNotBlank()) {
+                    if (taskBusy || speaking || streamPlayback != null) speechStarted()
                     voiceTurnActive = true
-                    listeningPill?.text = text
-                    listeningPill?.visibility = View.VISIBLE
+                    setState("Listening…")
+                    stagePill?.transcript = text
                 }
             }
             override fun final(text: String, language: String) {
@@ -403,8 +397,8 @@ class FloatingMascotOverlayService : Service() {
         }
         val vibrator = getSystemService(android.os.Vibrator::class.java)
         runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE)) }
-        listeningPill?.text = "Listening…"
-        setState("Listening…")
+        stagePill?.transcript = ""
+        setState("Connecting voice…")
     }
 
     private fun beginTranscript(text: String, detectedLanguage: String) {
@@ -417,7 +411,7 @@ class FloatingMascotOverlayService : Service() {
             }
             val generation = coordinator.interrupt()
             taskCancelled = false
-            listeningPill?.visibility = View.GONE
+            stagePill?.transcript = ""
             setTaskBusy(true)
             runEmailDraft(pending, generation)
             return
@@ -434,7 +428,7 @@ class FloatingMascotOverlayService : Service() {
         history = JSONArray()
         loopStep = 0
         finishedReply = false
-        listeningPill?.visibility = View.GONE
+        stagePill?.transcript = ""
         val settingsPage = PlatformSettings.page(goal)
         if (settingsPage != null && !taskShowMe) {
             val access = OllieAccessibilityService.current()
@@ -466,7 +460,13 @@ class FloatingMascotOverlayService : Service() {
             if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
             coordinator.runCurrent(generation) {
                 val ok = UniversalWifiTask(this@FloatingMascotOverlayService, access,
-                    { coordinator.isCurrent(generation) && !taskCancelled }) { if (coordinator.isCurrent(generation)) setState(it) }.run(wifiDesired)
+                    { coordinator.isCurrent(generation) && !taskCancelled },
+                    beforeAction = { bounds, label ->
+                        val arrived = glideTo(bounds, label, generation)
+                        if (arrived) rippleAndDismiss()
+                        arrived
+                    },
+                    stage = { if (coordinator.isCurrent(generation)) setState(it) }).run(wifiDesired)
                 if (!coordinator.isCurrent(generation)) return@runCurrent
                 setTaskBusy(false)
                 setState(if (ok) "All set" else "Please check Wi-Fi settings")
@@ -506,7 +506,13 @@ class FloatingMascotOverlayService : Service() {
         if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
         coordinator.runCurrent(generation) {
             val result = UniversalEmailDraft(this@FloatingMascotOverlayService, access, state,
-                { coordinator.isCurrent(generation) && !taskCancelled }) { if (coordinator.isCurrent(generation)) setState(it) }.run()
+                { coordinator.isCurrent(generation) && !taskCancelled },
+                beforeAction = { bounds, label ->
+                    val arrived = glideTo(bounds, label, generation)
+                    if (arrived) rippleAndDismiss()
+                    arrived
+                },
+                stage = { if (coordinator.isCurrent(generation)) setState(it) }).run()
             if (!coordinator.isCurrent(generation)) return@runCurrent
             when (result) {
                 DraftResult.Complete -> {
@@ -517,7 +523,8 @@ class FloatingMascotOverlayService : Service() {
                 }
                 is DraftResult.NeedInput -> {
                     setTaskBusy(false); setState("Listening…")
-                    listeningPill?.text = result.prompt; listeningPill?.visibility = View.VISIBLE
+                    stagePill?.transcript = result.prompt
+                    stagePill?.show(TaskStage.LISTENING)
                     speakText(result.prompt, generation)
                 }
                 is DraftResult.Blocked -> {
@@ -542,7 +549,8 @@ class FloatingMascotOverlayService : Service() {
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
                 acceptPlan(plan, history, 0, null)
-                if (!taskCancelled) speakText(plan.optString("spoken_reply"), generation)
+                if (!taskCancelled && !taskShowMe && plan.optString("action") !in setOf("done", "ask_confirmation") &&
+                    !plan.optBoolean("requires_confirmation")) speakText(plan.optString("spoken_reply"), generation)
             }.onFailure { setTaskBusy(false); setState("Could not understand the request") }
         }
     }
@@ -558,16 +566,16 @@ class FloatingMascotOverlayService : Service() {
             setTaskBusy(true)
             showConfirmation(plan)
             if (spoken.isNotEmpty()) playReplyOnce(plan.optString("spoken_reply"), spoken)
+            else speakText(plan.optString("spoken_reply").takeUnless { it.isBlank() || it == "null" }
+                ?: "Please review this action before continuing.", taskGeneration)
             addActivity("Needs your okay", "Review the next step before Ollie continues")
             return
         }
-        if (spoken.isNotEmpty() && !(taskShowMe && plan.optString("action") in setOf("tap", "type", "scroll"))) {
-            playReplyOnce(plan.optString("spoken_reply"), spoken)
-        }
+        // Intermediate actions are visual. Speak only at task boundaries.
         continuePlan(plan, steps, step)
     }
 
-    private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int) {
+    private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int, visualized: Boolean = false) {
         if (taskCancelled) return
         val action = plan.optString("action")
         if (action == "ask_confirmation") {
@@ -579,7 +587,31 @@ class FloatingMascotOverlayService : Service() {
             setTaskBusy(false)
             setState("All set")
             addActivity(doneActivity(currentGoal))
+            finishedReply = true
+            speakText(GoalPhrases.text("complete", currentLanguage, currentLanguageStyle), taskGeneration)
             return
+        }
+        if (!visualized && action in setOf("tap", "type", "scroll")) {
+            val access = OllieAccessibilityService.current()
+            val bounds = access?.boundsForProposedAction(plan)
+            if (bounds != null) {
+                val generation = taskGeneration
+                coordinator.runCurrent(generation) {
+                    val arrived = glideTo(bounds, actionLabel(plan), generation)
+                    if (!arrived || !coordinator.isCurrent(generation)) return@runCurrent
+                    val fresh = access?.boundsForProposedAction(plan)
+                    if (fresh == null || !Rect.intersects(bounds, fresh) ||
+                        kotlin.math.abs(fresh.centerX() - bounds.centerX()) > dp(16) ||
+                        kotlin.math.abs(fresh.centerY() - bounds.centerY()) > dp(16)) {
+                        hidePointer()
+                        setTaskBusy(false); setState("Control moved. Please try again.")
+                        return@runCurrent
+                    }
+                    if (taskShowMe) hidePointer() else rippleAndDismiss()
+                    continuePlan(plan, steps, step, visualized = true)
+                }
+                return
+            }
         }
         if (goalState?.takeStep() == false) { setTaskBusy(false); setState("Task limit reached"); return }
         val tuple = actionKey(plan)
@@ -598,30 +630,41 @@ class FloatingMascotOverlayService : Service() {
             if (bounds == null || bounds.isEmpty) {
                 setTaskBusy(false); setState("Control not visible"); return
             }
-            showSpotlight(bounds)
-            val guidance = when (currentLanguageStyle) {
-                "casual_hinglish" -> "Is neele gole pe tap karo."
-                "warm_hindi" -> "इस नीले गोले पर टैप करें।"
-                else -> when (currentLanguage) {
-                    "hi-IN" -> "इस नीले गोले पर टैप करें।"
-                    "ta-IN" -> "இந்த நீல வட்டத்தைத் தட்டவும்."
-                    "te-IN" -> "ఈ నీలి వలయాన్ని నొక్కండి."
-                    "mr-IN" -> "या निळ्या वर्तुळावर टॅप करा."
-                    "bn-IN" -> "এই নীল বৃত্তে ট্যাপ করুন।"
-                    "gu-IN" -> "આ વાદળી વર્તુળ પર ટેપ કરો."
-                    "kn-IN" -> "ಈ ನೀಲಿ ವೃತ್ತವನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ."
-                    "ml-IN" -> "ഈ നീല വൃത്തത്തിൽ ടാപ്പ് ചെയ്യൂ."
-                    "pa-IN" -> "ਇਸ ਨੀਲੇ ਗੋਲ 'ਤੇ ਟੈਪ ਕਰੋ।"
-                    else -> "Tap the blue circle."
-                }
-            }
             val generation = taskGeneration
-            BackendClient.synthesize(baseUrl, guidance, currentLanguage) { speech ->
-                if (generation == taskGeneration) speech.getOrNull()?.let { playReplyOnce(guidance, it) }
-            }
-            setTaskBusy(false)
+            val clickVersion = service.lastClick?.sequence ?: 0L
+            val id = plan.optString("target_node_id")
+            showSpotlight(bounds)
+            setTaskBusy(true)
             setState("Tap the blue ring")
-            addActivity("Showed the next control", "Tap the highlighted control to continue")
+            stagePill?.transcript = when (action) {
+                "type" -> "Enter the requested text in the highlighted field."
+                "scroll" -> "Scroll the highlighted area to continue."
+                else -> "Tap the highlighted control to continue."
+            }
+            coordinator.observe(generation) {
+                val interacted = service.awaitScreen(60000) {
+                    if (!coordinator.isCurrent(generation) || taskCancelled) return@awaitScreen false
+                    when (action) {
+                        "type" -> service.liveTarget(id, afterAction = true)?.let {
+                            NodeMatching.verifiedType(plan.optString("input_text"), it.text?.toString().orEmpty())
+                        } == true
+                        "scroll" -> windowKey(service.snapshotActiveWindow()) != windowKey(before)
+                        else -> service.lastClick?.let {
+                            it.sequence > clickVersion && it.packageName == before?.optString("package") &&
+                                (it.bounds.contains(bounds.centerX(), bounds.centerY()) || bounds.contains(it.bounds.centerX(), it.bounds.centerY()))
+                        } == true
+                    }
+                }
+                if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
+                hideSpotlight()
+                val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null))
+                if (!verified) {
+                    setTaskBusy(false); setState("Paused safely")
+                    addActivity("Ollie paused", "The highlighted step was not verified")
+                    return@observe
+                }
+                completeVerifiedAction(plan, steps, step, tuple, before)
+            }
             return
         }
         goalState?.rememberScreen(windowKey(before))
@@ -638,6 +681,12 @@ class FloatingMascotOverlayService : Service() {
         ) else null
         val bound = action !in setOf("tap", "type", "scroll") ||
             service?.bindTarget(plan, action == "type") != null
+        if (bound && action !in setOf("tap", "type", "scroll")) {
+            setState("Acting…")
+            if (action == "open_app") stagePill?.transcript = "Opening " +
+                plan.optString("target_text").takeUnless { it.isBlank() || it == "null" }
+                    .orEmpty().ifBlank { "app" }
+        }
         val success = bound && (executeNativeAction(plan) || service?.executeProposedAction(plan, userConfirmed = false) == true)
         if (!success && service == null && action !in setOf("open_url", "search_youtube", "web_search", "open_app")) {
             setTaskBusy(false)
@@ -698,6 +747,7 @@ class FloatingMascotOverlayService : Service() {
             } else {
                 setTaskBusy(false)
                 setState("All set")
+                speakText(GoalPhrases.text("complete", currentLanguage, currentLanguageStyle), taskGeneration)
             }
             return
         }
@@ -871,8 +921,7 @@ class FloatingMascotOverlayService : Service() {
             BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle) { result ->
                 result.onSuccess { response ->
                     if (taskCancelled) return@onSuccess
-                    if (response.optBoolean("requires_confirmation")) acceptPlan(response, nextHistory, 0, null)
-                    else BackendClient.synthesize(baseUrl, response.optString("spoken_reply"), currentLanguage) { speech -> acceptPlan(response, nextHistory, 0, speech.getOrNull()) }
+                    acceptPlan(response, nextHistory, 0, null)
                 }.onFailure { setTaskBusy(false); setState("Paused safely") }
             }
         }, 900)
@@ -912,6 +961,7 @@ class FloatingMascotOverlayService : Service() {
         goalState = null
         coordinator.interrupt()
         hideSpotlight()
+        hidePointer()
         voiceCapture?.stop(); voiceCapture = null; voiceTurnActive = false
         taskCancelled = true
         pendingAction = null
@@ -949,17 +999,71 @@ class FloatingMascotOverlayService : Service() {
         }
     }
 
+    private fun actionLabel(plan: JSONObject): String {
+        val target = plan.optString("target_text").takeUnless { it.isBlank() || it == "null" } ?: "control"
+        return when (plan.optString("action")) {
+            "type" -> "Filling $target"
+            "scroll" -> "Scrolling $target"
+            else -> "Tapping $target"
+        }.take(36)
+    }
+
+    private fun hidePointer() {
+        val view = pointer ?: return
+        pointer = null
+        view.dispose()
+        runCatching { windowManager?.removeView(view) }
+    }
+
+    private suspend fun glideTo(bounds: Rect, label: String, generation: Long): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val manager = windowManager
+            val anchor = bubble
+            if (manager == null || anchor == null || !coordinator.isCurrent(generation)) {
+                continuation.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            hidePointer()
+            setState("Acting…")
+            stagePill?.transcript = label
+            val position = IntArray(2)
+            anchor.getLocationOnScreen(position)
+            val start = PointF(position[0] + anchor.width / 2f, position[1] + anchor.height / 2f)
+            val view = OlliePointerView(this, start, bounds, label)
+            val params = visualWindowParams()
+            try {
+                manager.addView(view, params)
+                pointer = view
+                continuation.invokeOnCancellation { handler.post { if (pointer === view) hidePointer() } }
+                view.post {
+                    if (continuation.isActive && pointer === view) view.glide {
+                        if (continuation.isActive) continuation.resume(true)
+                    }
+                }
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(false)
+            }
+        }
+
+    private fun visualWindowParams() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply { alpha = 0.75f }
+
+    private fun rippleAndDismiss() {
+        val view = pointer ?: return
+        view.tapRipple()
+        handler.postDelayed({ if (pointer === view) hidePointer() }, 420)
+    }
+
     private fun showSpotlight(bounds: android.graphics.Rect) {
         hideSpotlight()
         val view = SpotlightView(this, bounds)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        )
+        val params = visualWindowParams()
         runCatching { windowManager?.addView(view, params); spotlight = view }
-        handler.postDelayed({ if (spotlight === view) hideSpotlight() }, 10_000)
+
     }
 
     private fun hideSpotlight() {
@@ -1056,7 +1160,22 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun setState(value: String) {
-        listeningPill?.visibility = if (value.startsWith("Listening…")) View.VISIBLE else View.GONE
+        val stage = TaskStage.fromState(value)
+        if (stage != null) {
+            stagePill?.show(stage)
+            if (stage != TaskStage.LISTENING) stagePill?.transcript = ""
+            if (stage == TaskStage.FINISHED || stage == TaskStage.INTERRUPTED) {
+                val shown = stagePill
+                handler.postDelayed({
+                    if (shown === stagePill && !taskBusy && !voiceTurnActive && !speaking) shown?.visibility = View.GONE
+                }, 3000)
+            }
+        } else if (value == "Ready") {
+            stagePill?.visibility = View.GONE
+        } else if (!taskBusy && value !in setOf("Speaking…")) {
+            stagePill?.show(TaskStage.INTERRUPTED)
+            stagePill?.transcript = value
+        }
         val mascot = bubble?.getChildAt(0) as? AnimatedOllieView
         mascot?.expression = when {
             speaking -> "speaking"
@@ -1070,7 +1189,7 @@ class FloatingMascotOverlayService : Service() {
             setStroke(dp(if (mascot?.expression == "listening") 3 else 2), if (mascot?.expression == "listening") 0xFF38BDF8.toInt() else 0xFF81C8EA.toInt())
         }
         stateLabel?.text = value
-        stateLabel?.visibility = View.VISIBLE
+        stateLabel?.visibility = View.GONE
         handler.postDelayed({ if (stateLabel?.text == value && !value.startsWith("Listening…") && value !in setOf("Thinking…", "Your choice", "Speaking…")) stateLabel?.visibility = View.GONE }, 2_500)
     }
 
@@ -1145,7 +1264,7 @@ class FloatingMascotOverlayService : Service() {
     private fun setTaskBusy(value: Boolean) {
         if (!value) handler.postDelayed({ if (!taskBusy && !speaking && !voiceTurnActive && goalState?.awaitingAnswerFor == null) { voiceCapture?.stop(); voiceCapture = null } }, 5000)
         taskBusy = value
-        stopPill?.visibility = if (value) View.VISIBLE else View.GONE
+        if (value && stagePill?.visibility != View.VISIBLE) stagePill?.show(TaskStage.WAITING)
     }
 
     private fun executeNativeAction(plan: JSONObject): Boolean {

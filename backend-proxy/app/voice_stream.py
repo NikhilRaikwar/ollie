@@ -8,6 +8,28 @@ from contextlib import suppress
 from fastapi import WebSocket, WebSocketDisconnect
 from sarvamai import AsyncSarvamAI, RealtimeAudioInput, RealtimeEnd
 
+# Saaras fast accepts at most 500 ms per frame. Keep frames near 100 ms.
+PCM_CHUNK_BYTES = 3200
+
+
+def pcm_chunks(data: bytes):
+    for offset in range(0, len(data), PCM_CHUNK_BYTES):
+        yield data[offset:offset + PCM_CHUNK_BYTES]
+
+
+def transcript_event(event, generation):
+    name = getattr(event, "event", "")
+    if name in {"transcript.partial", "transcript.final"}:
+        return {
+            "type": "partial" if name == "transcript.partial" else "final",
+            "text": getattr(event, "text", "") or "",
+            "language": getattr(event, "language", None) or "unknown",
+            "generation_id": generation,
+        }
+    if name == "vad.speech_start":
+        return {"type": "speech_start", "generation_id": generation}
+    return None
+
 
 async def voice_socket(socket: WebSocket) -> None:
     await socket.accept()
@@ -21,24 +43,21 @@ async def voice_socket(socket: WebSocket) -> None:
             return
         client = AsyncSarvamAI(api_subscription_key=key)
         async with client.speech_to_text_realtime_streaming.connect(
-            language_code="auto",
-            model="saaras:v4",
-            mode="codemix",
-            stream_type="fast",
-            endpointing="vad",
-            encoding="linear16",
-            sample_rate="16000",
-            silence_duration_ms="700",
-            min_speech_duration_ms="200",
+            language_code="auto", model="saaras:v4", mode="codemix",
+            stream_type="fast", endpointing="vad", encoding="linear16",
+            sample_rate="16000", silence_duration_ms="700", min_speech_duration_ms="200",
         ) as upstream:
+            await socket.send_json({"type": "ready", "generation_id": generation})
+
             async def receive_audio() -> None:
                 while True:
                     message = await socket.receive()
                     if message["type"] == "websocket.disconnect":
                         return
                     if message.get("bytes") is not None:
-                        audio = base64.b64encode(message["bytes"]).decode("ascii")
-                        await upstream.send_realtime_audio_input(RealtimeAudioInput(audio=audio))
+                        for chunk in pcm_chunks(message["bytes"]):
+                            audio = base64.b64encode(chunk).decode("ascii")
+                            await upstream.send_realtime_audio_input(RealtimeAudioInput(audio=audio))
                     elif message.get("text"):
                         control = json.loads(message["text"])
                         if control.get("type") == "finish":
@@ -48,27 +67,23 @@ async def voice_socket(socket: WebSocket) -> None:
 
             async def receive_transcripts() -> None:
                 async for event in upstream:
-                    name = getattr(event, "event", "")
-                    if name in {"transcript.partial", "transcript.final"}:
-                        await socket.send_json({
-                            "type": "partial" if name == "transcript.partial" else "final",
-                            "text": getattr(event, "text", "") or "",
-                            "language": getattr(event, "language", None) or "unknown",
-                            "generation_id": generation,
-                        })
-                    elif name == "vad.speech_start":
-                        await socket.send_json({"type": "speech_start", "generation_id": generation})
-                    elif name == "error":
+                    mapped = transcript_event(event, generation)
+                    if mapped is not None:
+                        await socket.send_json(mapped)
+                    elif getattr(event, "event", "") == "error":
                         await socket.send_json({"type": "error", "message": "Voice recognition stopped"})
                         return
-                    elif name == "session.end":
+                    elif getattr(event, "event", "") == "session.end":
                         return
 
             tasks = [asyncio.create_task(receive_audio()), asyncio.create_task(receive_transcripts())]
             _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception) and not isinstance(result, WebSocketDisconnect):
+                    raise result
     except WebSocketDisconnect:
         pass
     except Exception:

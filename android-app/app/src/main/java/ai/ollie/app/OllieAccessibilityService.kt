@@ -23,10 +23,22 @@ class OllieAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    internal data class ClickObservation(val sequence: Long, val packageName: String, val bounds: Rect)
+    @Volatile internal var lastClick: ClickObservation? = null
+        private set
     private val mutableUiEvents = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val uiEvents: kotlinx.coroutines.flow.StateFlow<Long> = mutableUiEvents
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event != null) mutableUiEvents.value = mutableUiEvents.value + 1
+        if (event != null) {
+            val sequence = mutableUiEvents.value + 1
+            if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                val source = event.source
+                val bounds = Rect()
+                source?.getBoundsInScreen(bounds)
+                if (!bounds.isEmpty) lastClick = ClickObservation(sequence, event.packageName?.toString().orEmpty(), bounds)
+            }
+            mutableUiEvents.value = sequence
+        }
     }
 
     override fun onInterrupt() = Unit

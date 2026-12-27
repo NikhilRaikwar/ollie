@@ -27,7 +27,9 @@ internal object WifiSelection {
 
 internal class UniversalWifiTask(
     private val context: Context, private val access: OllieAccessibilityService,
-    private val current: () -> Boolean, private val stage: (String) -> Unit,
+    private val current: () -> Boolean,
+    private val beforeAction: suspend (android.graphics.Rect, String) -> Boolean = { _, _ -> true },
+    private val stage: (String) -> Unit,
 ) {
     private fun state(): Boolean? = runCatching {
         (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled
@@ -53,6 +55,9 @@ internal class UniversalWifiTask(
         if (state() == desired) return true
         val node = target ?: return false
         if (!WifiSelection.shouldToggle(desired, state(), node.checked)) return false
+        val initial = access.liveTarget(node.id) ?: return false
+        val bounds = android.graphics.Rect().also(initial::getBoundsInScreen)
+        if (bounds.isEmpty || !beforeAction(bounds, "Toggling Wi-Fi") || !current()) return false
         val live = access.liveTarget(node.id) ?: return false
         if (!live.isCheckable || live.isChecked != node.checked || !current()) return false
         stage("Acting…")

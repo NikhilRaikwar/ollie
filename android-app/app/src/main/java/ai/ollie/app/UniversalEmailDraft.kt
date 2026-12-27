@@ -56,7 +56,9 @@ internal sealed class DraftResult {
 
 internal class UniversalEmailDraft(
     private val context: Context, private val access: OllieAccessibilityService, private val goal: GoalState,
-    private val current: () -> Boolean, private val stage: (String) -> Unit,
+    private val current: () -> Boolean,
+    private val beforeAction: suspend (android.graphics.Rect, String) -> Boolean = { _, _ -> true },
+    private val stage: (String) -> Unit,
 ) {
     private fun nodes() = ScreenIndex.indexed(access.snapshotActiveWindow())
     private suspend fun waitFor(timeout: Long, predicate: () -> Boolean): Boolean {
@@ -87,6 +89,9 @@ internal class UniversalEmailDraft(
         val field = DraftFields.select(nodes(), role) ?: return false
         if (NodeMatching.verifiedType(value, field.text)) return true
         if (!goal.takeStep() || !current()) return false
+        val initial = access.liveTarget(field.id) ?: return false
+        val bounds = android.graphics.Rect().also(initial::getBoundsInScreen)
+        if (bounds.isEmpty || !beforeAction(bounds, "Filling " + role.name.lowercase()) || !current()) return false
         val live = access.liveTarget(field.id) ?: return false
         stage("Acting…")
         live.performAction(AccessibilityNodeInfo.ACTION_FOCUS)

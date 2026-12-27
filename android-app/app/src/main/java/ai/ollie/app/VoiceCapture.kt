@@ -12,7 +12,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -22,7 +21,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
-/** A user-started voice session. PCM is retained briefly for the REST fallback. */
+/** User-started PCM session. Batch is an explicit fallback if streaming is unavailable. */
 internal class VoiceCapture(
     private val baseUrl: String,
     private val generation: Long,
@@ -34,6 +33,7 @@ internal class VoiceCapture(
         fun final(text: String, language: String)
         fun fallback(wav: ByteArray)
         fun unavailable()
+        fun streamStatus(ready: Boolean) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -47,7 +47,7 @@ internal class VoiceCapture(
     private val pcm = ByteArrayOutputStream()
     private var heardSpeech = false
     private var quietMs = 0
-    private var gotFinal = false
+    private var hadFinal = false
     private var echo: AcousticEchoCanceler? = null
 
     fun start(): Boolean {
@@ -62,47 +62,71 @@ internal class VoiceCapture(
         if (AcousticEchoCanceler.isAvailable()) {
             echo = runCatching { AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true } }.getOrNull()
         }
-        val started = runCatching { audio.startRecording(); true }.getOrDefault(false)
-        if (!started) { releaseAudio(); return false }
+        if (!runCatching { audio.startRecording(); true }.getOrDefault(false)) { releaseAudio(); return false }
         running.set(true)
         streaming = true
         val wsUrl = baseUrl.trimEnd('/').replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws/voice"
-        val request = Request.Builder().url(wsUrl).build()
-        socket = http.newWebSocket(request, object : WebSocketListener() {
+        socket = http.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                synchronized(lock) {
-                    webSocket.send(JSONObject().put("type", "start").put("generation_id", generation).toString())
-                    if (pcm.size() > 0) webSocket.send(pcm.toByteArray().toByteString())
-                    connected = true
-                }
+                if (!running.get() || !streaming) { webSocket.cancel(); return }
+                webSocket.send(JSONObject().put("type", "start").put("generation_id", generation).toString())
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!running.get() || !streaming) return
                 val event = runCatching { JSONObject(text) }.getOrNull() ?: return
                 when (event.optString("type")) {
-                    "speech_start" -> main.post { listener.speechStarted() }
-                    "partial" -> main.post { listener.partial(event.optString("text")) }
-                    "final" -> {
-                        synchronized(lock) { pcm.reset(); heardSpeech = false; quietMs = 0; gotFinal = true }
-                        main.post { listener.final(event.optString("text"), event.optString("language", "unknown")) }
-                        if (finishing.get()) stop()
+                    "ready" -> {
+                        synchronized(lock) {
+                            // Send buffered audio in small frames, in order, before live frames.
+                            val buffered = pcm.toByteArray()
+                            var offset = 0
+                            while (offset < buffered.size) {
+                                val end = minOf(offset + 3200, buffered.size)
+                                if (!webSocket.send(buffered.copyOfRange(offset, end).toByteString())) { streaming = false; break }
+                                offset = end
+                            }
+                            connected = streaming
+                        }
+                        main.post { if (running.get()) listener.streamStatus(connected) }
                     }
-                    "error" -> { streaming = false; webSocket.close(1000, "fallback") }
+                    "speech_start" -> main.post { if (running.get()) listener.speechStarted() }
+                    "partial" -> main.post { if (running.get()) listener.partial(event.optString("text")) }
+                    "final" -> {
+                        synchronized(lock) { pcm.reset(); heardSpeech = false; quietMs = 0; hadFinal = true }
+                        val finishingNow = finishing.get()
+                        main.post {
+                            if (running.get()) listener.final(event.optString("text"), event.optString("language", "unknown"))
+                            if (finishingNow) stop()
+                        }
+                    }
+                    "error" -> useFallbackStream(webSocket)
                 }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                streaming = false
-                if (finishing.get() && running.get()) emitFallback()
+                useFallbackStream(webSocket)
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                streaming = false
-                if (finishing.get() && running.get()) emitFallback()
+                useFallbackStream(webSocket)
             }
         })
         main.postDelayed({
-            if (running.get() && !connected) { streaming = false; socket?.cancel() }
-        }, 1800)
+            if (running.get() && !connected && streaming) {
+                streaming = false
+                socket?.cancel()
+                listener.streamStatus(false)
+            }
+        }, 8000)
         Thread({ readAudio() }, "ollie-voice").start()
         return true
+    }
+
+    private fun useFallbackStream(webSocket: WebSocket) {
+        if (!running.get() || !streaming) return
+        streaming = false
+        connected = false
+        webSocket.cancel()
+        main.post { if (running.get()) listener.streamStatus(false) }
+        if (finishing.get()) emitFallback()
     }
 
     private fun readAudio() {
@@ -119,24 +143,29 @@ internal class VoiceCapture(
                 var localStart = false
                 var localEnd = false
                 synchronized(lock) {
-                    if (gotFinal && !heardSpeech && pcm.size() > 32000) pcm.reset()
-                    if (pcm.size() < 16000 * 2 * 20) pcm.write(data)
-                    if (streaming && connected && socket?.send(data.toByteString()) != true) streaming = false
                     val voiced = sqrt(energy / count) > 450
+                    // Keep a short pre-roll without filling the fallback buffer during silence.
+                    if (!heardSpeech && !voiced && pcm.size() >= 16000) pcm.reset()
+                    if (pcm.size() < 16000 * 2 * 20) pcm.write(data)
+                    if (streaming && connected && socket?.send(data.toByteString()) != true) {
+                        streaming = false
+                        connected = false
+                        main.post { listener.streamStatus(false) }
+                    }
                     if (voiced) {
                         if (!heardSpeech) { heardSpeech = true; localStart = true }
                         quietMs = 0
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
                     if (heardSpeech && (quietMs >= 800 || pcm.size() >= 16000 * 2 * 20)) localEnd = true
                 }
-                if (streaming) {
-                    // The opening control frame must precede all audio. Wait for connection.
-                } else {
-                    if (localStart) main.post { listener.speechStarted() }
-                    if (localEnd) emitFallback()
+                if (!streaming) {
+                    if (localStart) main.post { if (running.get()) listener.speechStarted() }
+                    if (localEnd) { emitFallback(); break }
                 }
-                if (!gotFinal && !heardSpeech && SystemClock.elapsedRealtime() - startedAt > 6000) {
-                    main.post { listener.unavailable() }; break
+                if (!hadFinal && !heardSpeech && SystemClock.elapsedRealtime() - startedAt > 10000) {
+                    if (running.compareAndSet(true, false)) main.post { listener.unavailable() }
+                    socket?.cancel()
+                    break
                 }
             }
         } finally { releaseAudio() }
@@ -147,13 +176,13 @@ internal class VoiceCapture(
         runCatching { recorder?.stop() }
         if (streaming && connected) {
             socket?.send(JSONObject().put("type", "finish").toString())
-            main.postDelayed({ if (running.get()) emitFallback() }, 3000)
+            main.postDelayed({ if (running.get()) emitFallback() }, 5000)
         } else emitFallback()
     }
 
     private fun emitFallback() {
         if (!running.compareAndSet(true, false)) return
-        val data = synchronized(lock) { pcm.toByteArray() }
+        val data = synchronized(lock) { if (heardSpeech) pcm.toByteArray() else ByteArray(0) }
         socket?.cancel()
         runCatching { recorder?.stop() }
         if (data.isEmpty()) main.post { listener.unavailable() }

@@ -8,24 +8,23 @@ import android.os.SystemClock
 import android.view.View
 import kotlin.math.sin
 
-/** A transparent, noninteractive outline around a visible control. */
+/** Transparent and non-touchable when installed as an overlay window. */
 class SpotlightView(context: Context, private val screenBounds: Rect) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     override fun onDraw(canvas: Canvas) {
         val location = IntArray(2)
         getLocationOnScreen(location)
-        val density = resources.displayMetrics.density
-        val pulse = (2 + 2 * sin(SystemClock.uptimeMillis() / 220.0)).toFloat() * density
-        val left = screenBounds.left - location[0] - pulse
-        val top = screenBounds.top - location[1] - pulse
-        val right = screenBounds.right - location[0] + pulse
-        val bottom = screenBounds.bottom - location[1] + pulse
-        paint.color = 0x6638BDF8
-        paint.strokeWidth = 9 * density
-        canvas.drawRoundRect(left, top, right, bottom, 12 * density, 12 * density, paint)
-        paint.color = 0xFF38BDF8.toInt()
-        paint.strokeWidth = 3 * density
-        canvas.drawRoundRect(left, top, right, bottom, 12 * density, 12 * density, paint)
+        val d = resources.displayMetrics.density
+        val pad = (3 + sin(SystemClock.uptimeMillis() / 260.0)).toFloat() * d
+        val left = screenBounds.left - location[0] - pad
+        val top = screenBounds.top - location[1] - pad
+        val right = screenBounds.right - location[0] + pad
+        val bottom = screenBounds.bottom - location[1] + pad
+        for ((color, stroke) in listOf(0x2238BDF8 to 15f, 0x5538BDF8 to 8f, 0xFF38BDF8.toInt() to 3f)) {
+            paint.color = color
+            paint.strokeWidth = stroke * d
+            canvas.drawRoundRect(left, top, right, bottom, 12*d, 12*d, paint)
+        }
         postInvalidateOnAnimation()
     }
 }

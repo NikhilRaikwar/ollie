@@ -253,7 +253,7 @@ SENSITIVE_ACTION = re.compile(
 
 CALL_INTENT = re.compile(
     r"\b(?:call|calling|dial|phone call|make a call|voice call|audio call|video call|call kar(?:o|na)?|"
-    r"phone (?:kar(?:o|na)?|laga(?:o|na)?)|baat karwa(?:o|na)?)\b|"
+    r"phone (?:kar(?:o|na)?|laga(?:o|na)?|lagwa(?:o|do|na)?)|baat karwa(?:o|na)?)\b|"
     r"कॉल|फोन\s*(?:कर|लग)|அழை|கால்\s*செய்|కాల్\s*చేయి|ಕರೆ\s*ಮಾಡ|કૉલ\s*કરો|কল\s*কর|ਕਾਲ\s*ਕਰ|କଲ୍\s*କର",
     re.IGNORECASE,
 )

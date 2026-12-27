@@ -4,3 +4,5 @@ python-dotenv>=1.0
 python-multipart>=0.0.9
 sarvamai>=0.1.52
 uvicorn[standard]>=0.30
+
+av==19.1.0

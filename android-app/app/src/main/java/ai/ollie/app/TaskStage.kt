@@ -13,12 +13,14 @@ import android.widget.TextView
 import kotlin.math.sin
 
 internal enum class TaskStage(val label: String) {
-    LISTENING("Listening"), UNDERSTANDING("Understanding"), ACTING("Acting"),
+    FOLLOW_UP("Listening for follow-up…"), SPEAKING("Speaking…"), LISTENING("Listening"), UNDERSTANDING("Understanding"), ACTING("Acting"),
     WAITING("Waiting"), FINISHED("Finished"), PAUSED("Paused safely"),
     NEEDS_HELP("Needs help"), INTERRUPTED("Interrupted");
 
     companion object {
         fun fromState(value: String): TaskStage? = when {
+            value.startsWith("Speaking") -> SPEAKING
+            value.startsWith("Listening for") -> FOLLOW_UP
             value.startsWith("Listening") || value.startsWith("Connecting voice") -> LISTENING
             value.startsWith("Understanding") || value.startsWith("Thinking") -> UNDERSTANDING
             value.startsWith("Acting") || value.startsWith("Opening") || value.startsWith("Tap the blue") -> ACTING
@@ -72,7 +74,7 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
 
     fun show(stage: TaskStage) {
         title.text = stage.label
-        wave.listening = stage == TaskStage.LISTENING
+        wave.listening = stage == TaskStage.LISTENING || stage == TaskStage.FOLLOW_UP
         wave.visibility = if (wave.listening) View.VISIBLE else View.GONE
         stopButton.visibility = if (stage in setOf(TaskStage.FINISHED, TaskStage.PAUSED, TaskStage.NEEDS_HELP, TaskStage.INTERRUPTED)) View.GONE else View.VISIBLE
         stopButton.isEnabled = stopButton.visibility == View.VISIBLE

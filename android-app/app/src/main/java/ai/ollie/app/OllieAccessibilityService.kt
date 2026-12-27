@@ -50,7 +50,7 @@ class OllieAccessibilityService : AccessibilityService() {
     }
 
     private val screenIndex = ScreenIndex()
-    fun snapshotActiveWindow(): JSONObject = screenIndex.snapshot(rootInActiveWindow)
+    fun snapshotActiveWindow(): JSONObject = runCatching { screenIndex.snapshot(rootInActiveWindow) }.getOrElse { screenIndex.snapshot(null) }
 
     internal fun bindTarget(plan: JSONObject, editable: Boolean = false): String? {
         val id = plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" }
@@ -77,6 +77,10 @@ class OllieAccessibilityService : AccessibilityService() {
 
     /** Executes a backend proposal only when its confirmation flag has been cleared by an explicit user choice. */
     fun executeProposedAction(plan: JSONObject, userConfirmed: Boolean): Boolean {
+        return runCatching { executeLive(plan, userConfirmed) }.getOrDefault(false)
+    }
+
+    private fun executeLive(plan: JSONObject, userConfirmed: Boolean): Boolean {
         val action = plan.optString("action")
         if (action == "ask_confirmation" || action == "done") return false
         if (plan.optBoolean("requires_confirmation") && !userConfirmed) return false
@@ -126,7 +130,10 @@ class OllieAccessibilityService : AccessibilityService() {
         val target = id?.let { liveTarget(it) }
         if (action in setOf("tap", "type", "scroll") && target == null) return false
         return when (action) {
-            "tap" -> clickTarget(target)
+            "tap" -> {
+                val label = listOf(target?.text, target?.contentDescription, target?.viewIdResourceName).joinToString(" ")
+                !Guard.blocked(label) && (userConfirmed || !Guard.confirm(label)) && clickTarget(target, userConfirmed)
+            }
             "type" -> {
                 val field = target ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 if (field?.isEditable != true) return false
@@ -152,6 +159,7 @@ class OllieAccessibilityService : AccessibilityService() {
     /** On YouTube search results, tap the first actual video item from a fresh window snapshot. */
     fun tapFirstYoutubeResult(query: String? = null): Boolean {
         val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != "com.google.android.youtube") return false
         val wanted = query.orEmpty().lowercase(java.util.Locale.ROOT)
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length > 1 && it !in setOf("song", "music", "video", "gaana", "गाना") }
@@ -163,7 +171,7 @@ class OllieAccessibilityService : AccessibilityService() {
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).joinToString(" ").trim()
             val lower = text.lowercase(java.util.Locale.ROOT)
             val bounds = Rect().also(node::getBoundsInScreen)
-            val looksLikeVideo = text.length > 12 && !lower.startsWith("shorts") && !lower.contains("filter") &&
+            val looksLikeVideo = node.isVisibleToUser && node.isEnabled && !node.isEditable && !Guard.blocked(lower) && !Guard.confirm(lower) && text.length > 12 && !lower.startsWith("shorts") && !lower.contains("filter") &&
                 !lower.contains("sponsored") && !lower.contains("advertisement") && !lower.contains("subscribe") &&
                 bounds.height() > 55 && (node.isClickable || node.parent?.isClickable == true) &&
                 (wanted.isEmpty() || wanted.any { lower.contains(it) })
@@ -171,12 +179,14 @@ class OllieAccessibilityService : AccessibilityService() {
             for (index in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
         }
         // The first visible clickable title/card is deterministic; there is no blind scroll fallback.
-        return candidates.firstOrNull()?.first?.let(::clickTarget) ?: false
+        return candidates.firstOrNull()?.first?.let { clickTarget(it) } ?: false
     }
 
-    internal fun clickTarget(node: AccessibilityNodeInfo?): Boolean {
+    internal fun clickTarget(node: AccessibilityNodeInfo?, approved: Boolean = false): Boolean {
         var candidate = node ?: return false
         repeat(5) {
+            val label = listOf(candidate.text, candidate.contentDescription, candidate.viewIdResourceName).joinToString(" ")
+            if (Guard.blocked(label) || (!approved && Guard.confirm(label))) return false
             if (candidate.isVisibleToUser && candidate.isEnabled && candidate.isClickable &&
                 candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             candidate = candidate.parent ?: return false

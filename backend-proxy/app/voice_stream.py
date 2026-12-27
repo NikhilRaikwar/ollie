@@ -19,6 +19,8 @@ def pcm_chunks(data: bytes):
 
 def transcript_event(event, generation):
     name = getattr(event, "event", "")
+    if name.startswith("transcript.") and not str(getattr(event, "text", "") or "").strip():
+        return None
     if name in {"transcript.partial", "transcript.final"}:
         return {
             "type": "partial" if name == "transcript.partial" else "final",
@@ -32,10 +34,23 @@ def transcript_event(event, generation):
 
 
 async def voice_socket(socket: WebSocket) -> None:
+    try:
+        await asyncio.wait_for(_session(socket), timeout=40)
+    except asyncio.TimeoutError:
+        with suppress(Exception):
+            await socket.close(code=1008)
+
+
+async def _session(socket: WebSocket) -> None:
     await socket.accept()
     tasks: list[asyncio.Task] = []
     try:
-        start = await socket.receive_json()
+        raw = await asyncio.wait_for(socket.receive_text(), 5)
+        if len(raw) > 512:
+            return
+        start = json.loads(raw)
+        if start.get("type") != "start":
+            return
         generation = start.get("generation_id", 0)
         key = os.environ.get("SARVAM_API_KEY", "").strip()
         if not key:
@@ -50,15 +65,26 @@ async def voice_socket(socket: WebSocket) -> None:
             await socket.send_json({"type": "ready", "generation_id": generation})
 
             async def receive_audio() -> None:
+                total = 0
+                messages = 0
                 while True:
+                    messages += 1
+                    if messages > 900:
+                        return
                     message = await socket.receive()
                     if message["type"] == "websocket.disconnect":
                         return
                     if message.get("bytes") is not None:
+                        total += len(message["bytes"])
+                        if total > 960000 or len(message["bytes"]) > 16384 or len(message["bytes"]) % 2:
+                            await socket.send_json({"type": "error", "message": "Audio limit reached"})
+                            return
                         for chunk in pcm_chunks(message["bytes"]):
                             audio = base64.b64encode(chunk).decode("ascii")
                             await upstream.send_realtime_audio_input(RealtimeAudioInput(audio=audio))
                     elif message.get("text"):
+                        if len(message["text"]) > 512:
+                            return
                         control = json.loads(message["text"])
                         if control.get("type") == "finish":
                             await upstream.send_realtime_end(RealtimeEnd())
@@ -77,7 +103,7 @@ async def voice_socket(socket: WebSocket) -> None:
                         return
 
             tasks = [asyncio.create_task(receive_audio()), asyncio.create_task(receive_transcripts())]
-            _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            _, pending = await asyncio.wait(tasks, timeout=35, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
             results = await asyncio.gather(*tasks, return_exceptions=True)

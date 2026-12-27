@@ -51,6 +51,7 @@ internal class VoicePlayback(
                     track = output
                     val buffer = ByteArray(4096)
                     var carry = 0
+                    var frames = 0
                     while (!stopped.get()) {
                         val count = input.read(buffer, carry, buffer.size - carry)
                         if (count < 0) break
@@ -62,13 +63,18 @@ internal class VoicePlayback(
                                 played = true
                                 main.post { if (!stopped.get()) onStarted() }
                             }
-                            output.write(buffer, 0, even, AudioTrack.WRITE_BLOCKING)
+                            val written = output.write(buffer, 0, even, AudioTrack.WRITE_BLOCKING)
+                            if (written != even) break
+                            frames += written / 2
                         }
                         carry = size - even
                         if (carry != 0) buffer[0] = buffer[even]
                     }
                     if (played && !stopped.get()) {
                         // Let the final buffered audio drain before releasing the track.
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 1500
+                        while (!stopped.get() && output.playbackHeadPosition < frames &&
+                            android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(10)
                         output.stop()
                     }
                 }

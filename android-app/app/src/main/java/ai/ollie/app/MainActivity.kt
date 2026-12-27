@@ -119,11 +119,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Cream.toArgb()
-        window.navigationBarColor = Cream.toArgb()
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         BackendClient.health(BuildConfig.OLLIE_BACKEND_BASE_URL.trimEnd('/')) { /* silent Render warmup */ }
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Sky, background = Cream, surface = Color.White, onPrimary = Ink, onBackground = Ink, onSurface = Ink)) {
@@ -275,7 +274,7 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
             text = {
                 Text(
                     "Ollie uses Accessibility only to read visible screen controls and perform steps you ask for after you tap Ollie. " +
-                        "Ollie does not monitor your phone in the background or harvest passwords or OTPs. Messages, payments, form submissions, and deletion require your confirmation before Ollie acts.",
+                        "Ollie does not monitor your phone in the background or harvest passwords or OTPs. Messages and forms require confirmation. Payments and deletion stay manual.",
                     color = Ink,
                 )
             },
@@ -424,12 +423,24 @@ private fun SettingsScreen(
     val overlayReady = Settings.canDrawOverlays(context)
     val accessibilityReady = isAccessibilityEnabled(context)
     @Suppress("UNUSED_VARIABLE") val refresh = permissionsRevision
-    val languages = listOf("Automatic" to "auto", "Hindi" to "hi-IN", "English" to "en-IN", "Tamil" to "ta-IN", "Telugu" to "te-IN", "Marathi" to "mr-IN", "Kannada" to "kn-IN", "Bengali" to "bn-IN", "Gujarati" to "gu-IN", "Malayalam" to "ml-IN", "Punjabi" to "pa-IN")
+    val languages = listOf("Automatic" to "auto", "Hindi" to "hi-IN", "English" to "en-IN", "Tamil" to "ta-IN", "Telugu" to "te-IN", "Marathi" to "mr-IN", "Kannada" to "kn-IN", "Bengali" to "bn-IN", "Gujarati" to "gu-IN", "Malayalam" to "ml-IN", "Punjabi" to "pa-IN", "Odia" to "od-IN")
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Ink) }
             Text("Settings", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        }
+        val followPrefs = context.getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
+        var handsFree by remember { mutableStateOf(followPrefs.getBoolean("follow", false)) }
+        val callAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            handsFree = granted
+            followPrefs.edit().putBoolean("follow", granted).apply()
+        }
+        SettingsCard("Hands-free replies", "Listen for 8 seconds after each reply. Phone state pauses listening during calls. Tap Stop anytime.") {
+            androidx.compose.material3.Switch(checked = handsFree, onCheckedChange = { enabled ->
+                if (enabled) callAccess.launch(Manifest.permission.READ_PHONE_STATE)
+                else { handsFree = false; followPrefs.edit().putBoolean("follow", false).apply() }
+            })
         }
         SettingsCard("Voice & language", "Voice requests are always detected automatically.") {
             Text("Scan & Explain preference", color = Ink, fontWeight = FontWeight.SemiBold)
@@ -451,7 +462,7 @@ private fun SettingsScreen(
         SettingsCard("Activity history", "Recent activity is stored on this device.") {
             OutlinedButton(onClick = onClearHistory, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Clear activity history") }
         }
-        SettingsCard("About Ollie", "Version 1.0.0 · Open source under the MIT license") {
+        SettingsCard("About Ollie", "Version ${BuildConfig.VERSION_NAME} · Open source under the MIT license") {
             PolicyButton("Ollie on GitHub", onClick = onOpenGithub)
             PolicyButton("MIT license", onClick = { onOpenLegal(LegalPage.TERMS) })
         }
@@ -503,7 +514,8 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Permission", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     listOf(
-                        "RECORD_AUDIO" to "Captures a short request after you tap Ollie.",
+                        "READ_PHONE_STATE" to "Optional call detection for hands-free mode.",
+                        "RECORD_AUDIO" to "Captures requests and optional 8-second follow-ups.",
                         "SYSTEM_ALERT_WINDOW" to "Shows the floating Ollie bubble over other apps.",
                         "AccessibilityService" to "Reads visible controls and performs a requested step; no background screen-monitoring loop.",
                         "INTERNET" to "Connects to Ollie’s backend and Sarvam AI over HTTPS.",
@@ -521,7 +533,7 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
     }
 }
 
-private const val privacyPolicy = """Ollie is a voice-first phone helper. It uses your microphone only after you tap the floating Ollie bubble and start a request. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
+private const val privacyPolicy = """Ollie is a voice-first phone helper. It uses your microphone after you tap Ollie and during optional eight-second follow-ups and start a request. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
 
 When you ask Ollie to help with another app, Ollie may send a compact snapshot of visible screen controls to its backend so it can identify the next step. Password and OTP fields are redacted when Android exposes those labels. Ollie does not run a background screen-monitoring loop.
 
@@ -531,7 +543,7 @@ Ollie has no advertisements and does not sell personal data. Recent activity tit
 
 private const val termsPolicy = """Ollie is open-source software released under the MIT License. The software is provided without warranty; see the LICENSE file in the project repository.
 
-Ollie can read visible controls and perform steps after you ask it to help. Review the screen and the confirmation prompt before sending messages or posts, making payments, submitting forms, entering verification codes, or deleting data. You remain responsible for actions you approve.
+Ollie can read visible controls and perform steps after you ask it to help. Review the screen and the confirmation prompt before sending messages or posts, or submitting forms. Payments, codes and deletion stay manual. You remain responsible for actions you approve.
 
 Ollie is a general phone helper and does not provide legal, medical, or financial advice. Check important dates, amounts, instructions, and decisions with the original source or a qualified person. Use the app lawfully and only on devices and accounts you are allowed to access."""
 
@@ -539,16 +551,16 @@ private const val accessibilityDisclosure = """Ollie uses Android Accessibility 
 
 When you request help, a compact snapshot of visible controls may be sent to the Ollie backend and processed by Sarvam to identify the next step. Ollie does not run a background screen-monitoring loop.
 
-You can turn off Ollie screen helper at any time in Android Settings > Accessibility. Voice recording starts when you tap Ollie and stops when you send or cancel the request."""
+You can turn off Ollie screen helper at any time in Android Settings > Accessibility. Optional hands-free mode listens for eight seconds after replies. Tap Stop to end it."""
 
 private const val dataPolicy = """Permission                         Why Ollie asks
-RECORD_AUDIO                       Captures a short voice request only after you tap the floating Ollie bubble.
+RECORD_AUDIO                       Captures a short voice request after you tap Ollie and during optional eight-second follow-ups.
 SYSTEM_ALERT_WINDOW                Shows the floating Ollie bubble over other apps.
 AccessibilityService               Reads visible controls and performs a step you asked for; Ollie does not monitor in the background.
 INTERNET                           Sends requests to the Ollie backend and Sarvam AI over HTTPS.
 Camera / media picker              The camera opens through Android’s system camera flow; photos and PDFs are selected through Android’s system document picker. Ollie does not request broad storage access.
 
-Before enabling Accessibility, Ollie explains its use and asks you to continue. Messages, posts, payments, form submissions, verification codes, and deletion are confirmation-gated. Document AI uploads and results are retained by Sarvam for 45 days by default; clear local activity at any time from Settings."""
+Before enabling Accessibility, Ollie explains its use and asks you to continue. Calls and sending require confirmation. Payments and deletion stay manual. Document AI uploads and results are retained by Sarvam for 45 days by default; clear local activity at any time from Settings."""
 
 @Composable
 private fun ScanExplainScreen(

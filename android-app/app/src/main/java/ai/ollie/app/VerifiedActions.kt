@@ -30,7 +30,7 @@ internal suspend fun OllieAccessibilityService.verifyAction(
     val old = id?.let { recordedTarget(it) }
     val previous = ScreenIndex.signature(before)
     val input = plan.optString("input_text")
-    if (action == "tap" && clickVersion != null && expectedBounds != null) {
+    if (old?.checkable != true && action == "tap" && clickVersion != null && expectedBounds != null) {
         val clickPackage = expectedPackage ?: before?.optString("package")?.takeUnless { it.isBlank() }
         val clicked = awaitScreen(2200) {
             val observation = lastClick ?: return@awaitScreen false
@@ -80,7 +80,7 @@ internal suspend fun OllieAccessibilityService.verifyAction(
     val verified = awaitScreen(if (action in setOf("open_app", "open_url", "search_youtube", "web_search")) 12000 else 6000) {
         if (action == "open_app" && expectedPackage != null)
             return@awaitScreen snapshotActiveWindow().optString("package") == expectedPackage
-        if (old?.checkable == true && id != null) {
+        if (old?.checkable == true) {
             val node = requeryTarget(id, old) ?: return@awaitScreen false
             val desired = if (plan.has("desired_checked")) plan.optBoolean("desired_checked") else !old.checked!!
             return@awaitScreen node.isCheckable && node.isChecked == desired
@@ -113,4 +113,23 @@ internal fun OllieAccessibilityService.requeryTarget(
         liveTarget(rebound.id, afterAction = true)?.takeIf { it.isVisibleToUser && it.isEnabled }?.let { return it }
     }
     return null
+}
+
+
+internal suspend fun OllieAccessibilityService.lowerBrightness(): Boolean {
+    val id = ScreenIndex.indexed(snapshotActiveWindow()).singleOrNull {
+        it.className.endsWith("SeekBar") &&
+            (it.resourceId + it.description + it.text).contains("brightness", true)
+    }?.id ?: return false
+    val slider = liveTarget(id) ?: return false
+    val range = slider.rangeInfo ?: return false
+    val target = maxOf(range.min, range.current - (range.max - range.min) * 0.1f)
+    if (target >= range.current) return false
+    val args = android.os.Bundle().apply {
+        putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target)
+    }
+    if (!slider.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) return false
+    return awaitScreen(1800) {
+        slider.refresh() && (slider.rangeInfo?.current ?: range.current) < range.current
+    }
 }

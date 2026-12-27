@@ -26,6 +26,8 @@ internal class VoiceCapture(
     private val baseUrl: String,
     private val generation: Long,
     private val listener: Listener,
+    private val followUp: Boolean = false,
+    private val allowed: () -> Boolean = { true },
 ) {
     interface Listener {
         fun speechStarted()
@@ -135,7 +137,10 @@ internal class VoiceCapture(
         try {
             while (running.get() && !finishing.get()) {
                 val count = recorder?.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING) ?: break
-                if (count <= 0) break
+                if (count <= 0 || !allowed()) {
+                    if (running.get() && !finishing.get()) main.post { if (running.get()) listener.unavailable() }
+                    break
+                }
                 val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
                 var energy = 0.0
                 for (i in 0 until count) { bytes.putShort(frame[i]); energy += frame[i].toDouble() * frame[i] }
@@ -158,11 +163,12 @@ internal class VoiceCapture(
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
                     if (heardSpeech && (quietMs >= 800 || pcm.size() >= 16000 * 2 * 20)) localEnd = true
                 }
+                if (streaming && (localEnd && pcm.size() >= 640000 || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
                 if (!streaming) {
                     if (localStart) main.post { if (running.get()) listener.speechStarted() }
                     if (localEnd) { emitFallback(); break }
                 }
-                if (!hadFinal && !heardSpeech && SystemClock.elapsedRealtime() - startedAt > 10000) {
+                if (!hadFinal && !heardSpeech && SystemClock.elapsedRealtime() - startedAt > (if (followUp) 8000 else 10000)) {
                     if (running.compareAndSet(true, false)) main.post { listener.unavailable() }
                     socket?.cancel()
                     break

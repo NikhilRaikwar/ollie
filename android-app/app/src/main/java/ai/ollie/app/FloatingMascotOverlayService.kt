@@ -123,6 +123,9 @@ class FloatingMascotOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        follow.clear()
+        guidedNext = null
+        coordinator.interrupt()
         voiceCapture?.stop(); voiceCapture = null
         hideSpotlight()
         hidePointer()
@@ -302,33 +305,61 @@ class FloatingMascotOverlayService : Service() {
         })
     }
 
-    private fun onBubbleTap() {
-        val active = voiceCapture
-        if (active != null && voiceTurnActive) {
-            active.finish()
-        } else if (taskBusy) {
-            // The dedicated Stop pill is the explicit cancel control. A touch on
-            // the mascot while it is working must not silently cancel the task.
-            setState("Working…")
-        } else {
-            startRecording()
-        }
+    private val follow = FollowUp()
+    private val conversation = Conversation()
+    private var guidedNext: (() -> Unit)? = null
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+
+    private fun safeMic(auto: Boolean): Boolean = runCatching {
+        val mode = getSystemService(android.media.AudioManager::class.java).mode
+        val known = checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == 0
+        getSystemService(android.os.PowerManager::class.java).isInteractive &&
+            !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked &&
+            mode == android.media.AudioManager.MODE_NORMAL &&
+            (if (known) !getSystemService(android.telecom.TelecomManager::class.java).isInCall else !auto)
+    }.getOrDefault(false)
+
+    private fun afterSpeech(generation: Long) {
+        if (taskCancelled || generation != taskGeneration || confirmationView != null || goalState?.intent == "place_call" ||
+            (taskBusy && guidedNext == null)) return
+        val app = OllieAccessibilityService.current()?.snapshotActiveWindow()?.optString("package").orEmpty()
+        conversation.remember(currentGoal, lastSpoken, app)
+        setState("Ready")
+        if (!getSharedPreferences("ollie_preferences", MODE_PRIVATE).getBoolean("follow", false)) return
+        follow.finished(now())
+        handler.postDelayed({
+            if (generation == taskGeneration && !taskCancelled && !speaking && streamPlayback == null &&
+                voiceCapture == null && follow.listening(now(), safeMic(true))) startRecording(true)
+        }, 400)
     }
 
-    private fun startRecording() {
-        if (taskBusy) { setState("Working…"); return }
-        voiceCapture?.stop()
-        voiceCapture = null
-        coordinator.interrupt()
-        taskCancelled = false
-        finishedReply = false
-        hideSpotlight()
-        hidePointer()
-        stopAudio()
-        removeConfirmation()
-        pendingAction = null
-        setTaskBusy(false)
-        taskShowMe = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE).getBoolean("show_me", false)
+    private fun onBubbleTap() {
+        if (voiceTurnActive) { voiceCapture?.finish(); return }
+        if (taskBusy || speaking || streamPlayback != null || pendingAction != null) cancelCurrentTask()
+        startRecording()
+    }
+
+    private fun startRecording(auto: Boolean = false) {
+        if (!safeMic(auto)) { setState("Voice paused"); return }
+        if (!auto && micLockedUntil > now()) {
+            val id = taskGeneration
+            handler.postDelayed({ if (id == taskGeneration && voiceCapture == null) startRecording() }, 400)
+            return
+        }
+        if (!auto) {
+            voiceCapture?.stop()
+            voiceCapture = null
+            coordinator.interrupt()
+            taskCancelled = false
+            finishedReply = false
+            hideSpotlight()
+            hidePointer()
+            stopAudio()
+            removeConfirmation()
+            pendingAction = null
+            setTaskBusy(false)
+            taskShowMe = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE).getBoolean("show_me", false)
+        }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             setState("Allow mic")
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -341,7 +372,7 @@ class FloatingMascotOverlayService : Service() {
             override fun speechStarted() {
                 if (!current()) return
                 voiceTurnActive = true
-                if (taskBusy || speaking || streamPlayback != null) {
+                if (guidedNext == null && (taskBusy || speaking || streamPlayback != null)) {
                     coordinator.interrupt()
                     taskCancelled = true
                     stopAudio()
@@ -353,7 +384,7 @@ class FloatingMascotOverlayService : Service() {
             }
             override fun streamStatus(ready: Boolean) {
                 if (current() && voiceTurnActive && !taskBusy && !speaking) {
-                    setState(if (ready) "Listening…" else "Listening…")
+                    setState(if (auto) "Listening for follow-up…" else "Listening…")
                     if (!ready) stagePill?.transcript = "Live captions unavailable. Using recorded voice."
                 }
             }
@@ -393,10 +424,10 @@ class FloatingMascotOverlayService : Service() {
                 voiceCapture = null
                 voiceTurnActive = false
                 setTaskBusy(false)
-                setState("No speech detected")
+                if (auto) { cancelCurrentTask(); setState("Ready") } else setState("No speech detected")
             }
         }
-        val capture = VoiceCapture(baseUrl, id, listener)
+        val capture = VoiceCapture(baseUrl, id, listener, auto) { safeMic(auto) }
         session = capture
         voiceCapture = capture
         voiceTurnActive = true
@@ -409,17 +440,34 @@ class FloatingMascotOverlayService : Service() {
         val vibrator = getSystemService(android.os.Vibrator::class.java)
         runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE)) }
         stagePill?.transcript = ""
-        setState("Connecting voice…")
+        setState(if (auto) "Listening for follow-up…" else "Connecting voice…")
     }
 
     private fun beginTranscript(text: String, detectedLanguage: String) {
+        if (follow.stop(text)) { cancelCurrentTask(); setState("Ready"); return }
+        val advance = guidedNext
+        if (advance != null && text.trim().trimEnd('.', '!').lowercase() in setOf("done","next","next step","ho gaya","हो गया","अगला")) {
+            advance()
+            return
+        }
+        if (advance != null) cancelCurrentTask()
+        lastSpoken = ""
         val goal = text.trim()
         if (UniversalCommands.isNoise(goal)) { setTaskBusy(false); setState("Ready"); return }
-        val style = LocalIntentRouter.languageStyle(goal, detectedLanguage)
+        val style = LocalIntentRouter.languageStyle(goal, if (detectedLanguage == "or-IN") "od-IN" else detectedLanguage)
         currentLanguage = style.first
         currentLanguageStyle = style.second
+        if (Regex("(?i)^(hindi (me|mein) bolo|हिंदी में बोलो)[.!?]?$").matches(goal)) {
+            currentLanguage = "hi-IN"
+            currentLanguageStyle = "warm_hindi"
+        }
+        if (Guard.blocked(goal)) {
+            cancelCurrentTask()
+            setState("Please handle this step yourself")
+            return
+        }
         val pending = goalState
-        if (pending?.awaitingAnswerFor != null && (!UniversalCommands.isNewCommand(goal) || EmailAddress.candidates(goal).isNotEmpty())) {
+        if (pending?.awaitingAnswerFor != null && !Guard.confirm(goal) && !goal.contains("brightness", true) && (!UniversalCommands.isNewCommand(goal) || EmailAddress.candidates(goal).isNotEmpty())) {
             if (!pending.answer(goal)) {
                 setTaskBusy(false); setState("Please confirm the email address"); return
             }
@@ -441,17 +489,23 @@ class FloatingMascotOverlayService : Service() {
         loopStep = 0
         finishedReply = false
         stagePill?.transcript = ""
-        val settingsPage = PlatformSettings.page(goal)
+        val lowerBrightness = Regex("(?i)brightness|ब्राइटनेस").containsMatchIn(goal) &&
+            Regex("(?i)lower|reduce|dim|decrease|kam|कम").containsMatchIn(goal)
+        val settingsPage = if (lowerBrightness) SettingsPage.DISPLAY else PlatformSettings.page(goal)
         if (settingsPage != null && !taskShowMe && UniversalCommands.wifiDesired(goal) == null &&
             UniversalCommands.bluetoothDesired(goal) == null) {
             val access = OllieAccessibilityService.current()
             if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
             coordinator.runCurrent(generation) {
-                val ok = PlatformSettings.open(this@FloatingMascotOverlayService, access, settingsPage) {
+                val opened = PlatformSettings.open(this@FloatingMascotOverlayService, access, settingsPage) {
                     coordinator.isCurrent(generation) && !taskCancelled
                 }
                 if (!coordinator.isCurrent(generation)) return@runCurrent
-                setTaskBusy(false); setState(if (ok) "All set" else "Please check Settings")
+                val ok = opened && (!lowerBrightness || access.lowerBrightness())
+                if (taskCancelled || generation != taskGeneration) return@runCurrent
+                setTaskBusy(false)
+                setState(if (ok) "All set" else "Please check Settings")
+                if (ok) speakText(GoalPhrases.completion(goal, currentLanguage, currentLanguageStyle), generation)
             }
             return
         }
@@ -533,10 +587,10 @@ class FloatingMascotOverlayService : Service() {
         goalState = GoalState(goal, intent = if (callChannel != null) "place_call" else "other",
             targetApp = explicit?.label, targetPackage = explicit?.packageName)
         if (!taskShowMe && UniversalCommands.isEmailDraft(goal, explicit?.let { it.packageName in AppResolution(this).emailHandlers() } == true)) {
-            BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation, explicit?.label, "draft_email") { result ->
+            BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation, conversation.json(), explicit?.label, "draft_email") { result ->
                 if (generation != taskGeneration || taskCancelled) return@goal
                 val plan = result.getOrNull()
-                if (plan == null) { setTaskBusy(false); setState("Could not prepare the draft"); return@goal }
+                if (plan == null || plan.optString("intent") != "draft_email") { setTaskBusy(false); setState("Could not prepare the draft"); return@goal }
                 val parsed = GoalState.fromPlan(goal, plan)
                 val addresses = EmailAddress.candidates(goal)
                 if (addresses.size > 1) {
@@ -597,7 +651,7 @@ class FloatingMascotOverlayService : Service() {
         }
         BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
             snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle,
-            goalState?.toJson(), generation) { result ->
+            (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
                 val accepted = keepCallGoalInItsApp(plan)
@@ -611,7 +665,17 @@ class FloatingMascotOverlayService : Service() {
     private fun acceptPlan(plan: JSONObject, steps: JSONArray, step: Int, audio: ByteArray?) {
         if (taskCancelled) return
         val acceptedPlan = keepCallGoalInItsApp(plan)
-        val confirmation = acceptedPlan.optBoolean("requires_confirmation")
+        val label = acceptedPlan.optString("target_text")
+        val tap = acceptedPlan.optString("action") == "tap"
+        if (Guard.blocked(currentGoal) || (tap && Guard.blocked(label))) {
+            setTaskBusy(false)
+            setState("Please handle this step yourself")
+            return
+        }
+        val confirmation = acceptedPlan.optBoolean("requires_confirmation") ||
+            (tap && (Guard.confirm(label) || (goalState?.intent == "place_call" &&
+                !label.contains("search", true) && !label.contains("खोज"))))
+        if (confirmation) acceptedPlan.put("requires_confirmation", true)
         val spoken = audio ?: ByteArray(0)
         if (confirmation) {
             pendingAction = JSONObject(acceptedPlan.toString())
@@ -672,6 +736,11 @@ class FloatingMascotOverlayService : Service() {
     private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int, visualized: Boolean = false) {
         if (taskCancelled) return
         val action = plan.optString("action")
+        if (taskShowMe && action in setOf("open_app", "open_url", "web_search", "search_youtube", "back")) {
+            setTaskBusy(false)
+            setState("Open the requested screen to continue")
+            return
+        }
         if (action == "ask_confirmation") {
             setTaskBusy(false)
             setState("Ready")
@@ -736,6 +805,16 @@ class FloatingMascotOverlayService : Service() {
             setState("Tap the blue ring")
             val guidance = GoalPhrases.guidance(action, plan.optString("target_text"), currentLanguage, currentLanguageStyle)
             stagePill?.transcript = guidance
+            guidedNext = {
+                val fresh = service.snapshotActiveWindow()
+                if (fresh.optString("package").isNotBlank() && windowKey(fresh) != windowKey(before)) {
+                    guidedNext = null
+                    coordinator.observe(generation) { completeVerifiedAction(plan, steps, step, tuple, before) }
+                } else {
+                    lastSpoken = ""
+                    speakText(guidance, generation)
+                }
+            }
             speakText(guidance, generation)
             coordinator.observe(generation) {
                 val interacted = service.awaitScreen(60000) {
@@ -753,6 +832,7 @@ class FloatingMascotOverlayService : Service() {
                 }
                 if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
                 hideSpotlight()
+                guidedNext = null
                 val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null, clickVersion, bounds))
                 if (!verified) {
                     setTaskBusy(false); setState("Paused safely")
@@ -834,6 +914,15 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun completeVerifiedAction(plan: JSONObject, steps: JSONArray, step: Int, tuple: String, before: JSONObject?) {
+        if (taskShowMe) {
+            guidedNext = null
+            hideSpotlight()
+            follow.clear()
+            voiceCapture?.stop()
+            voiceCapture = null
+            voiceTurnActive = false
+            stopAudio()
+        }
         val action = plan.optString("action")
         goalState?.completedSubgoals?.add("step_${step + 1}")
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text")).put("input_text", plan.optString("input_text")).put("key", tuple).put("reasoning_short", plan.optString("reasoning_short")))
@@ -864,15 +953,12 @@ class FloatingMascotOverlayService : Service() {
             }
             val activeService = OllieAccessibilityService.current()
             if (activeService == null) { setTaskBusy(false); setState("Turn on access"); return@waitForWindowChange }
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, goalState?.toJson(), generation) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
                     val accepted = keepCallGoalInItsApp(next)
-                    val shouldSpeak = accepted.optBoolean("requires_confirmation") || accepted.optString("action") in setOf("done", "ask_confirmation")
-                    val reply = accepted.optString("spoken_reply")
                     acceptPlan(accepted, steps, step + 1, null)
-                    if (shouldSpeak && !taskCancelled) speakText(reply, generation)
                 }.onFailure { setTaskBusy(false); setState("Ollie paused safely"); addActivity("Ollie paused", "The request could not finish right now") }
             }
         }
@@ -916,10 +1002,21 @@ class FloatingMascotOverlayService : Service() {
     private fun playFirstThenFinish(generation: Long, attempt: Int, query: String) {
         handler.postDelayed({
             if (generation != taskGeneration || taskCancelled) return@postDelayed
-            if (OllieAccessibilityService.current()?.tapFirstYoutubeResult(query) == true) {
-                addActivity("Played the first YouTube result", "From your search for $query")
-                setTaskBusy(false); setState("All set")
-                speakText(GoalPhrases.completion(currentGoal, currentLanguage, currentLanguageStyle), generation)
+            val youtube = OllieAccessibilityService.current()
+            if (youtube?.tapFirstYoutubeResult(query) == true) {
+                coordinator.observe(generation) {
+                    val player = youtube.awaitScreen(5000) {
+                        val screen = youtube.snapshotActiveWindow()
+                        screen.optString("package") == "com.google.android.youtube" &&
+                            ScreenIndex.indexed(screen).any { it.resourceId.contains("player_view") ||
+                                it.description.equals("Pause", true) }
+                    }
+                    if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
+                    setTaskBusy(false)
+                    if (!player) { setState("Please check YouTube playback"); return@observe }
+                    setState("All set")
+                    addActivity("Opened YouTube player", "From your search for $query")
+                }
             } else if (attempt < 19) playFirstThenFinish(generation, attempt + 1, query)
             else { setTaskBusy(false); setState("Open the first video to continue") }
         }, 500)
@@ -1029,7 +1126,7 @@ class FloatingMascotOverlayService : Service() {
         handler.postDelayed({
             if (generation != taskGeneration || taskCancelled) return@postDelayed
             val current = service.snapshotActiveWindow()
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle, goalState?.toJson(), generation) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
                 if (generation != taskGeneration || taskCancelled) return@plan
                 result.onSuccess { response ->
                     acceptPlan(response, nextHistory, 0, null)
@@ -1042,6 +1139,12 @@ class FloatingMascotOverlayService : Service() {
 
     private fun executeConfirmedAction(pending: JSONObject, attempt: Int, generation: Long) {
         if (generation != taskGeneration || taskCancelled) return
+        follow.clear()
+        voiceCapture?.stop()
+        voiceCapture = null
+        voiceTurnActive = false
+        stopAudio()
+        if (goalState?.intent == "place_call") conversation.turns.clear()
         val service = OllieAccessibilityService.current()
         val succeeded = service?.executeProposedAction(pending, userConfirmed = true) == true
         if (generation != taskGeneration || taskCancelled) return
@@ -1056,7 +1159,7 @@ class FloatingMascotOverlayService : Service() {
                 val nextHistory = JSONArray(history.toString()).put(JSONObject().put("action", pending.optString("action")).put("target_text", pending.optString("target_text")).put("confirmed", true))
                 if (snapshot != null) continuePlanAfterConfirmation(snapshot, nextHistory, generation)
             } else setTaskBusy(false)
-        } else if (attempt < 2) {
+        } else if (attempt < 2 && !pending.optBoolean("requires_confirmation")) {
             handler.postDelayed({
                 if (generation == taskGeneration && !taskCancelled) executeConfirmedAction(pending, attempt + 1, generation)
             }, 250)
@@ -1076,6 +1179,10 @@ class FloatingMascotOverlayService : Service() {
 
     private fun cancelCurrentTask() {
         taskCancelled = true
+        follow.clear()
+        conversation.turns.clear()
+        guidedNext = null
+        lastSpoken = ""
         coordinator.interrupt()
         goalState = null
         currentGoal = ""
@@ -1192,7 +1299,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun speakText(text: String, generation: Long) {
-        if (generation != taskGeneration || !TaskProgress.shouldSpeak(text, lastSpoken)) return
+        if (taskCancelled || generation != taskGeneration || !TaskProgress.shouldSpeak(text, lastSpoken)) return
         stopAudio()
         lastSpoken = text.trim()
         var session: VoicePlayback? = null
@@ -1209,9 +1316,9 @@ class FloatingMascotOverlayService : Service() {
                     speaking = false
                     if (!played) {
                         BackendClient.synthesize(baseUrl, text, currentLanguage) { result ->
-                            if (generation == taskGeneration) result.getOrNull()?.let { playWav(it) }
+                            if (!taskCancelled && generation == taskGeneration && lastSpoken == text.trim()) result.getOrNull()?.let { playWav(it) }
                         }
-                    } else if (!taskBusy) setState(if (finishedReply) "All set" else "Ready")
+                    } else afterSpeech(generation)
                 }
             })
         session = playback
@@ -1230,6 +1337,7 @@ class FloatingMascotOverlayService : Service() {
         stopAudio()
         runCatching {
             val file = File(cacheDir, "ollie-reply.wav").apply { writeBytes(bytes) }
+            val generation = taskGeneration
             val player = MediaPlayer()
             audioPlayer = player
             speaking = true
@@ -1237,14 +1345,14 @@ class FloatingMascotOverlayService : Service() {
             player.setOnCompletionListener {
                 it.release(); audioPlayer = null; speaking = false
                 speakingAnimator?.cancel(); speakingAnimator = null
-                micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600
+                micLockedUntil = android.os.SystemClock.elapsedRealtime() + 400
                 file.delete()
-                if (confirmationView == null && !taskBusy) setState(if (finishedReply) "All set" else "Ready")
+                afterSpeech(generation)
             }
             player.setOnErrorListener { mediaPlayer, _, _ ->
                 mediaPlayer.release(); audioPlayer = null; speaking = false
                 speakingAnimator?.cancel(); speakingAnimator = null
-                micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600
+                micLockedUntil = android.os.SystemClock.elapsedRealtime() + 400
                 file.delete(); true
             }
             player.setOnPreparedListener {
@@ -1263,7 +1371,7 @@ class FloatingMascotOverlayService : Service() {
 
     private fun stopAudio() {
         streamPlayback?.stop(); streamPlayback = null
-        if (speaking) micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600
+        if (speaking) micLockedUntil = android.os.SystemClock.elapsedRealtime() + 400
         runCatching { audioPlayer?.stop() }
         runCatching { audioPlayer?.release() }
         audioPlayer = null

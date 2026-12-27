@@ -4,6 +4,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal data class Turn(val intent: String, val reply: String, val app: String)
+internal class Conversation {
+    val turns = ArrayDeque<Turn>()
+    fun remember(intent: String, reply: String, app: String) {
+        if (turns.size >= 4) turns.removeFirst()
+        turns.addLast(Turn(intent.take(240), reply.take(240), app.take(160)))
+    }
+    fun json() = JSONArray(turns.map { JSONObject().put("intent", it.intent).put("reply", it.reply).put("app", it.app) })
+}
+
 internal class GoalState(
     val rawGoal: String,
     val intent: String = "other",

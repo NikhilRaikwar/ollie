@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GoalStateTest {
+    @Test fun rollingContext() {
+        val memory = Conversation()
+        repeat(6) { memory.remember("intent$it", "reply$it", "app$it") }
+        assertEquals(4, memory.turns.size)
+        assertEquals(Turn("intent2", "reply2", "app2"), memory.turns.first())
+        assertEquals("reply5", memory.turns.last().reply)
+    }
+
     @Test fun enforcesStepAndTimeLimits() {
         val state = GoalState("draft", startedAt = 1000)
         repeat(18) { assertTrue(state.takeStep(1001)) }

@@ -55,7 +55,10 @@ internal class ScreenIndex {
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 visit(child, path + i, childParent)
-                child.recycle()
+                if (Build.VERSION.SDK_INT < 33) {
+                    @Suppress("DEPRECATION")
+                    child.recycle()
+                }
             }
         }
         visit(root, emptyList(), "")
@@ -86,8 +89,14 @@ internal class ScreenIndex {
         if (root == null) return null
         if (!id.isNullOrBlank() && id != "null") {
             val ref = refs[id] ?: return null
+            if (root.packageName?.toString() != ref.pkg) return null
             if (NodeMatching.resolve(listOf(ref.node), id, label, editable) == null) return null
-            return id.takeIf { live(root, it) != null }
+            if (live(root, id) != null) return id
+            val matches = indexed(snapshot(root)).filter {
+                it.className == ref.node.className && it.resourceId == ref.node.resourceId &&
+                    it.labels.isNotEmpty() && it.labels == ref.node.labels && it.editable == ref.node.editable
+            }
+            return matches.singleOrNull()?.id?.takeIf { live(root, it) != null }
         }
         val snapshot = snapshot(root)
         val candidates = indexed(snapshot)

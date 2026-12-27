@@ -5,7 +5,7 @@ const content = {
     title: "Privacy policy",
     intro: "How Ollie handles the information you choose to share.",
     sections: [
-      ["Voice requests", "When you tap the floating Ollie bubble, the app records a short request and sends it over HTTPS to the Ollie backend. Sarvam Saaras transcribes it, Sarvam 105B plans the next step, and Bulbul can speak the reply."],
+      ["Voice requests", "Optional hands-free mode listens for up to eight seconds after replies. Phone state access helps pause listening during calls. Tap Stop to end the session. Up to four short turns may accompany a request. When you tap the floating Ollie bubble, the app records a short request and sends it over HTTPS to the Ollie backend. Sarvam Saaras transcribes it, Sarvam 105B plans the next step, and Bulbul can speak the reply."],
       ["Screen context", "When you ask for help in another app, Ollie can send a compact snapshot of visible controls to the backend. Fields identified by Android as private are redacted where possible. Ollie does not continuously monitor the screen."],
       ["Documents", "Images and PDFs you select for Scan & Explain are sent to the backend and Sarvam Document AI for processing. Sarvam retains uploaded documents and results for 45 days by default. Avoid uploading information you do not want processed by these services."],
       ["Storage and choices", "Recent activity titles are stored on your device and can be cleared in Settings. Ollie does not sell personal data or show ads. Service providers may retain request data under their own policies. You can stop using the app or revoke permissions in Android settings."],
@@ -16,7 +16,7 @@ const content = {
     intro: "The terms for using Ollie and its open-source software.",
     sections: [
       ["Open source", "Ollie is released under the MIT License. The software is provided without warranty. The repository contains the full license and source code."],
-      ["Your control", "Ollie can suggest steps and interact with visible controls when asked. Review the confirmation before sending messages or posts, making payments, submitting forms, entering verification codes, or deleting data. You are responsible for the actions you approve."],
+      ["Your control", "Ollie can suggest steps and interact with visible controls when asked. Review the confirmation before sending messages or posts, or submitting forms. Payments and deletion stay manual. You are responsible for the actions you approve."],
       ["Acceptable use", "Use Ollie lawfully on devices and accounts you are authorized to use. Do not use it to deceive others or access information without permission."],
       ["Important decisions", "Ollie can make mistakes. Check important dates, amounts and instructions against the original source. Scan & Explain does not provide professional legal, medical or financial advice."],
     ],

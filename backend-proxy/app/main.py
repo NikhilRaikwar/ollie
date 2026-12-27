@@ -251,6 +251,55 @@ SENSITIVE_ACTION = re.compile(
     re.IGNORECASE,
 )
 
+CALL_INTENT = re.compile(
+    r"\b(?:call|calling|dial|phone call|make a call|voice call|audio call|video call|call kar(?:o|na)?|"
+    r"phone (?:kar(?:o|na)?|laga(?:o|na)?)|baat karwa(?:o|na)?)\b|"
+    r"कॉल|फोन\s*(?:कर|लग)|அழை|கால்\s*செய்|కాల్\s*చేయి|ಕರೆ\s*ಮಾಡ|કૉલ\s*કરો|কল\s*কর|ਕਾਲ\s*ਕਰ|କଲ୍\s*କର",
+    re.IGNORECASE,
+)
+CALL_CONTROL = re.compile(
+    r"\b(?:call|voice call|video call|audio call|dial|phone)\b|कॉल|फोन|அழை|கால்|కాల్|ಕರೆ|કૉલ|কল|ਕਾਲ|କଲ୍",
+    re.IGNORECASE,
+)
+
+
+def _is_call_request(goal: str) -> bool:
+    return bool(CALL_INTENT.search(goal))
+
+
+def _call_target_label(plan: PlannedAction, ui_nodes: list[Any] | dict[str, Any] | None) -> str:
+    nodes = ui_nodes if isinstance(ui_nodes, list) else (ui_nodes or {}).get("nodes", [])
+    if not isinstance(nodes, list):
+        nodes = []
+    target_id = plan.target_node_id or ""
+    target_text = (plan.target_text or "").strip().lower()
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        label = " ".join(str(node.get(key, "")) for key in ("text", "contentDescription", "hint", "id"))
+        if (target_id and str(node.get("id") or "") == target_id) or (target_text and target_text in label.lower()):
+            return label
+    return plan.target_text or ""
+
+
+def _call_confirmation_text(language_code: str, language_style: str) -> str:
+    if language_code == "hi-IN" and language_style in {"code_mixed", "casual_hinglish"}:
+        return "Call button mil gaya. Screen par contact name check karke confirm karo, phir call lagegi."
+    replies = {
+        "en-IN": "I found the call button. Check the contact name on screen, then confirm to place the call.",
+        "hi-IN": "कॉल बटन मिल गया। स्क्रीन पर संपर्क का नाम जाँचें, फिर कॉल करने की पुष्टि करें।",
+        "ta-IN": "அழைப்பு பொத்தான் கிடைத்தது. திரையில் உள்ள தொடர்பின் பெயரைச் சரிபார்த்து, அழைப்பை உறுதிப்படுத்துங்கள்.",
+        "te-IN": "కాల్ బటన్ దొరికింది. స్క్రీన్‌పై ఉన్న కాంటాక్ట్ పేరును చూసి, కాల్ చేయడానికి నిర్ధారించండి.",
+        "mr-IN": "कॉल बटण सापडले. स्क्रीनवरील संपर्काचे नाव तपासून कॉलची पुष्टी करा.",
+        "bn-IN": "কলের বোতামটি পেয়েছি। স্ক্রিনে যোগাযোগের নাম দেখে কল করার অনুমতি দিন।",
+        "gu-IN": "કૉલ બટન મળ્યું. સ્ક્રીન પર સંપર્કનું નામ જોઈને કૉલ કરવાની પુષ્ટિ કરો.",
+        "kn-IN": "ಕರೆ ಬಟನ್ ಸಿಕ್ಕಿದೆ. ಪರದೆಯಲ್ಲಿರುವ ಸಂಪರ್ಕದ ಹೆಸರನ್ನು ನೋಡಿ, ಕರೆ ಮಾಡಲು ದೃಢೀಕರಿಸಿ.",
+        "ml-IN": "കോൾ ബട്ടൺ കണ്ടെത്തി. സ്ക്രീനിലെ കോൺടാക്റ്റിന്റെ പേര് പരിശോധിച്ച് കോൾ സ്ഥിരീകരിക്കുക.",
+        "pa-IN": "ਕਾਲ ਬਟਨ ਮਿਲ ਗਿਆ। ਸਕ੍ਰੀਨ ਉੱਤੇ ਸੰਪਰਕ ਦਾ ਨਾਮ ਵੇਖ ਕੇ ਕਾਲ ਦੀ ਪੁਸ਼ਟੀ ਕਰੋ।",
+        "od-IN": "କଲ୍ ବଟନ୍ ମିଳିଲା। ସ୍କ୍ରିନରେ ଥିବା ସମ୍ପର୍କର ନାମ ଦେଖି କଲ୍ ନିଶ୍ଚିତ କରନ୍ତୁ।",
+    }
+    return replies.get(language_code, replies["en-IN"])
+
 EXPLANATORY_QUESTION = re.compile(
     r"(?:\b(?:how (?:do|can|to)|what is|where (?:do|can)|why does|steps to|explain how)\b|"
     r"\b(?:kaise|kya hai|kahan|kyun|kyon)\b|"
@@ -653,6 +702,17 @@ def _safe_plan(
         plan.reasoning_short = "Explicit safe app launch request."
         return plan
 
+    # Opening/searching a calling app is safe. Only the actual call control is
+    # held for confirmation, so Ollie never places a call as a side effect.
+    if _is_call_request(goal) and plan.action == NextAction.TAP:
+        call_label = _call_target_label(plan, ui_nodes)
+        is_phone_app_icon = (plan.target_text or "").strip().lower() in {"phone", "phone app", "dialer"}
+        if CALL_CONTROL.search(call_label) and not is_phone_app_icon:
+            plan.requires_confirmation = True
+            plan.spoken_reply = _call_confirmation_text(language_code, language_style)
+            plan.reasoning_short = "The final call control needs explicit user confirmation."
+            return plan
+
     if SENSITIVE_ACTION.search(goal):
         control = _sensitive_control(goal, ui_nodes or [])
         if control:
@@ -863,11 +923,14 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "Use only node IDs, labels, and app packages present in the input. Never invent a target, package, or input. "
         "Respect goal_state.target_package when present. Never switch apps based on a recipient or email domain. "
         "For open_app, use the app package from a launcher node when available; otherwise put the spoken app label in target_text and leave package_name null. "
+        "For a request to call a person, Ollie routes to Phone/Dialer unless the user clearly names WhatsApp, Telegram, or Instagram; keep the full contact goal and use that app. "
+        "Find the requested contact first. Searching for a contact is safe. Never tap Call, Voice call, Audio call, or Video call until returning that final tap with requires_confirmation=true; "
+        "say that the user should check the contact name before confirming. Do not use a social app when the user says not to use it. "
         "Use open_url for a website, search_youtube for a YouTube search (set auto_play_first only if requested), and web_search for a Google/web search. "
         "For a local file search, open Files first, then use the visible search control, type the requested filename, and set submit_search=true. "
         "Do not execute actions. Safe open_app, open_url, search_youtube, web_search, scroll, non-destructive navigation, and done actions MUST have "
         "requires_confirmation=false and happen immediately. Set requires_confirmation=true ONLY for actually sending a "
-        "message/post, paying/UPI/checkout, entering or submitting OTP/verification codes, submitting a form, or deleting data. "
+        "message/post, paying/UPI/checkout, placing a phone or social-app call, entering or submitting OTP/verification codes, submitting a form, or deleting data. "
         "If the user asks a how-to or information question, answer it directly with action=done and a helpful spoken_reply; "
         "never ask whether they want an explanation. Use action=ask_confirmation only to clarify genuinely missing information, "
         "not as a confirmation gate for a safe step. Never scroll to open an app, open a website, or search YouTube/Google. "

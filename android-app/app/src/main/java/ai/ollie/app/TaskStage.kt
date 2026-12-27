@@ -36,6 +36,7 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
     private val title = TextView(context)
     private val caption = TextView(context)
     private val wave = ListeningWave(context)
+    private val stopButton = TextView(context)
     var transcript: String = ""
         set(value) { field = value; caption.text = value; caption.visibility = if (value.isBlank()) View.GONE else View.VISIBLE }
 
@@ -50,7 +51,7 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
         title.setTextColor(0xFF164E63.toInt())
         title.setPadding(dp(5), 0, dp(6), 0)
         row.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val stopButton = TextView(context).apply {
+        stopButton.apply {
             text = "Stop"; textSize = 12f; gravity = Gravity.CENTER
             setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable().apply { setColor(0xFF0369A1.toInt()); cornerRadius = dp(16).toFloat() }
@@ -73,6 +74,8 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
         title.text = stage.label
         wave.listening = stage == TaskStage.LISTENING
         wave.visibility = if (wave.listening) View.VISIBLE else View.GONE
+        stopButton.visibility = if (stage in setOf(TaskStage.FINISHED, TaskStage.PAUSED, TaskStage.NEEDS_HELP, TaskStage.INTERRUPTED)) View.GONE else View.VISIBLE
+        stopButton.isEnabled = stopButton.visibility == View.VISIBLE
         visibility = View.VISIBLE
     }
 

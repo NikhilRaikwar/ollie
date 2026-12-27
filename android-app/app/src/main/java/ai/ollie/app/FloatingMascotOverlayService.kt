@@ -600,31 +600,73 @@ class FloatingMascotOverlayService : Service() {
             goalState?.toJson(), generation) { result ->
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
-                acceptPlan(plan, history, 0, null)
-                if (!taskCancelled && !taskShowMe && plan.optString("action") !in setOf("done", "ask_confirmation") &&
-                    !plan.optBoolean("requires_confirmation")) speakText(plan.optString("spoken_reply"), generation)
+                val accepted = keepCallGoalInItsApp(plan)
+                acceptPlan(accepted, history, 0, null)
+                if (!taskCancelled && !taskShowMe && accepted.optString("action") !in setOf("done", "ask_confirmation") &&
+                    !accepted.optBoolean("requires_confirmation")) speakText(accepted.optString("spoken_reply"), generation)
             }.onFailure { setTaskBusy(false); setState("Could not understand the request") }
         }
     }
 
     private fun acceptPlan(plan: JSONObject, steps: JSONArray, step: Int, audio: ByteArray?) {
         if (taskCancelled) return
-        val confirmation = plan.optBoolean("requires_confirmation")
+        val acceptedPlan = keepCallGoalInItsApp(plan)
+        val confirmation = acceptedPlan.optBoolean("requires_confirmation")
         val spoken = audio ?: ByteArray(0)
         if (confirmation) {
-            pendingAction = JSONObject(plan.toString())
-            PendingActionController.save(plan)
+            pendingAction = JSONObject(acceptedPlan.toString())
+            PendingActionController.save(acceptedPlan)
             setState("Your choice")
             setTaskBusy(true)
-            showConfirmation(plan)
-            if (spoken.isNotEmpty()) playReplyOnce(plan.optString("spoken_reply"), spoken)
-            else speakText(plan.optString("spoken_reply").takeUnless { it.isBlank() || it == "null" }
+            showConfirmation(acceptedPlan)
+            if (spoken.isNotEmpty()) playReplyOnce(acceptedPlan.optString("spoken_reply"), spoken)
+            else speakText(acceptedPlan.optString("spoken_reply").takeUnless { it.isBlank() || it == "null" }
                 ?: "Please review this action before continuing.", taskGeneration)
             addActivity("Needs your okay", "Review the next step before Ollie continues")
             return
         }
         // Intermediate actions are visual. Speak only at task boundaries.
-        continuePlan(plan, steps, step)
+        continuePlan(acceptedPlan, steps, step)
+    }
+
+    private fun keepCallGoalInItsApp(plan: JSONObject): JSONObject {
+        val state = goalState ?: return plan
+        val channel = CallIntentRouter.channel(currentGoal)
+        if (state.intent != "place_call" && channel == null) return plan
+        val target = state.targetPackage ?: channel?.let { AppResolution(this).callTarget(it)?.packageName } ?: return plan
+        val action = plan.optString("action")
+        val namedPackage = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" }
+        val leavesCallFlow = action in setOf("open_url", "search_youtube", "web_search", "done") ||
+            (action == "open_app" && namedPackage != target)
+        if (!leavesCallFlow) return plan
+
+        val currentPackage = OllieAccessibilityService.current()?.snapshotActiveWindow()?.optString("package").orEmpty()
+        val app = state.targetApp?.takeIf { it.isNotBlank() } ?: "Phone"
+        plan.put("target_node_id", JSONObject.NULL)
+            .put("target_bounds", JSONObject.NULL)
+            .put("input_text", JSONObject.NULL)
+            .put("direction", JSONObject.NULL)
+            .put("url", JSONObject.NULL)
+            .put("query", JSONObject.NULL)
+            .put("requires_confirmation", false)
+        if (currentPackage == target) {
+            plan.put("action", "ask_confirmation")
+                .put("is_terminal", false)
+                .put("package_name", target)
+                .put("spoken_reply", if (currentLanguage == "hi-IN" && currentLanguageStyle == "casual_hinglish")
+                    "Main $app mein hi hoon. Contact ka exact naam bolo ya screen par select karo."
+                else "I stayed in $app. Please say the contact’s exact name or select it on screen.")
+                .put("reasoning_short", "Blocked an unrelated app action while continuing the call request.")
+        } else {
+            plan.put("action", "open_app")
+                .put("is_terminal", false)
+                .put("package_name", target)
+                .put("target_text", app)
+                .put("spoken_reply", "Opening $app.")
+                .put("reasoning_short", "Kept the call request in its selected calling app.")
+        }
+        if (action == "open_app" && namedPackage == target) plan.put("target_text", app)
+        return plan
     }
 
     private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int, visualized: Boolean = false) {
@@ -633,6 +675,8 @@ class FloatingMascotOverlayService : Service() {
         if (action == "ask_confirmation") {
             setTaskBusy(false)
             setState("Ready")
+            val reply = plan.optString("spoken_reply").takeIf { it.isNotBlank() && it != "null" }
+            if (reply != null) speakText(reply, taskGeneration)
             return
         }
         if (action == "done") {
@@ -822,9 +866,10 @@ class FloatingMascotOverlayService : Service() {
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
-                    val shouldSpeak = next.optBoolean("requires_confirmation") || next.optString("action") in setOf("done", "ask_confirmation")
-                    val reply = next.optString("spoken_reply")
-                    acceptPlan(next, steps, step + 1, null)
+                    val accepted = keepCallGoalInItsApp(next)
+                    val shouldSpeak = accepted.optBoolean("requires_confirmation") || accepted.optString("action") in setOf("done", "ask_confirmation")
+                    val reply = accepted.optString("spoken_reply")
+                    acceptPlan(accepted, steps, step + 1, null)
                     if (shouldSpeak && !taskCancelled) speakText(reply, generation)
                 }.onFailure { setTaskBusy(false); setState("Ollie paused safely"); addActivity("Ollie paused", "The request could not finish right now") }
             }
@@ -879,6 +924,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun showConfirmation(plan: JSONObject) {
+        val generation = taskGeneration
         confirmationView?.let { runCatching { windowManager?.removeView(it) } }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -921,13 +967,22 @@ class FloatingMascotOverlayService : Service() {
             text = "Cancel"
             setTextColor(0xFF263744.toInt())
             background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0xFFE7E2D8.toInt()) }
-            setOnClickListener { pendingAction = null; PendingActionController.clear(); removeConfirmation(); setTaskBusy(false); setState("Cancelled"); addActivity("Cancelled this step", "No action was taken") }
+            setOnClickListener {
+                if (generation != taskGeneration || taskCancelled) return@setOnClickListener
+                pendingAction = null
+                PendingActionController.clear()
+                removeConfirmation()
+                setTaskBusy(false)
+                setState("Cancelled")
+                addActivity("Cancelled this step", "No action was taken")
+            }
         })
         buttons.addView(Button(this).apply {
             text = "Yes, do it"
             setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = dp(16).toFloat() }
             setOnClickListener {
+                if (generation != taskGeneration || taskCancelled) return@setOnClickListener
                 val pending = PendingActionController.current() ?: pendingAction?.let { JSONObject(it.toString()) }
                 removeConfirmation()
                 if (pending == null) {
@@ -951,7 +1006,7 @@ class FloatingMascotOverlayService : Service() {
                     addActivity("Sensitive request reviewed", "Ollie needs a visible action before it can continue")
                     return@setOnClickListener
                 }
-                executeConfirmedAction(pending, attempt = 0)
+                executeConfirmedAction(pending, attempt = 0, generation = generation)
             }
         })
         panel.addView(buttons)
@@ -966,23 +1021,28 @@ class FloatingMascotOverlayService : Service() {
         runCatching { windowManager?.addView(panel, params) }.onFailure { confirmationView = null; setState("Confirmation unavailable") }
     }
 
-    private fun continuePlanAfterConfirmation(snapshot: JSONObject, nextHistory: JSONArray) {
-        if (taskCancelled) return
+    private fun continuePlanAfterConfirmation(snapshot: JSONObject, nextHistory: JSONArray, generation: Long) {
+        if (generation != taskGeneration || taskCancelled) return
         val service = OllieAccessibilityService.current() ?: run { setTaskBusy(false); setState("Done"); return }
         handler.postDelayed({
+            if (generation != taskGeneration || taskCancelled) return@postDelayed
             val current = service.snapshotActiveWindow()
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle, goalState?.toJson(), generation) { result ->
+                if (generation != taskGeneration || taskCancelled) return@plan
                 result.onSuccess { response ->
-                    if (taskCancelled) return@onSuccess
                     acceptPlan(response, nextHistory, 0, null)
-                }.onFailure { setTaskBusy(false); setState("Paused safely") }
+                }.onFailure {
+                    if (generation == taskGeneration && !taskCancelled) { setTaskBusy(false); setState("Paused safely") }
+                }
             }
         }, 900)
     }
 
-    private fun executeConfirmedAction(pending: JSONObject, attempt: Int) {
+    private fun executeConfirmedAction(pending: JSONObject, attempt: Int, generation: Long) {
+        if (generation != taskGeneration || taskCancelled) return
         val service = OllieAccessibilityService.current()
         val succeeded = service?.executeProposedAction(pending, userConfirmed = true) == true
+        if (generation != taskGeneration || taskCancelled) return
         if (succeeded) {
             pendingAction = null
             PendingActionController.clear()
@@ -992,10 +1052,12 @@ class FloatingMascotOverlayService : Service() {
             if (currentGoal.isNotBlank()) {
                 val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow()
                 val nextHistory = JSONArray(history.toString()).put(JSONObject().put("action", pending.optString("action")).put("target_text", pending.optString("target_text")).put("confirmed", true))
-                if (snapshot != null) continuePlanAfterConfirmation(snapshot, nextHistory)
+                if (snapshot != null) continuePlanAfterConfirmation(snapshot, nextHistory, generation)
             } else setTaskBusy(false)
         } else if (attempt < 2) {
-            handler.postDelayed({ executeConfirmedAction(pending, attempt + 1) }, 250)
+            handler.postDelayed({
+                if (generation == taskGeneration && !taskCancelled) executeConfirmedAction(pending, attempt + 1, generation)
+            }, 250)
         } else {
             pendingAction = null
             PendingActionController.clear()
@@ -1011,12 +1073,15 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun cancelCurrentTask() {
-        goalState = null
+        taskCancelled = true
         coordinator.interrupt()
+        goalState = null
+        currentGoal = ""
+        history = JSONArray()
+        retryActionKey = null
         hideSpotlight()
         hidePointer()
         voiceCapture?.stop(); voiceCapture = null; voiceTurnActive = false
-        taskCancelled = true
         pendingAction = null
         PendingActionController.clear()
         setTaskBusy(false)

@@ -300,6 +300,25 @@ def _call_confirmation_text(language_code: str, language_style: str) -> str:
     }
     return replies.get(language_code, replies["en-IN"])
 
+
+def _call_recovery_text(language_code: str, language_style: str, app_name: str) -> str:
+    if language_code == "hi-IN" and language_style in {"code_mixed", "casual_hinglish"}:
+        return f"Main {app_name} mein hi hoon. Contact ka exact naam bolo ya screen par select karo."
+    replies = {
+        "en-IN": f"I stayed in {app_name}. Please say the contact’s exact name or select it on screen.",
+        "hi-IN": f"मैं {app_name} में ही हूँ। संपर्क का सही नाम बताइए या स्क्रीन पर चुनिए।",
+        "ta-IN": f"நான் {app_name} செயலியிலேயே இருக்கிறேன். தொடர்பின் சரியான பெயரைச் சொல்லுங்கள் அல்லது திரையில் தேர்ந்தெடுங்கள்.",
+        "te-IN": f"నేను {app_name}లోనే ఉన్నాను. కాంటాక్ట్ పూర్తి పేరును చెప్పండి లేదా స్క్రీన్‌పై ఎంచుకోండి.",
+        "mr-IN": f"मी {app_name} मध्येच आहे. संपर्काचे अचूक नाव सांगा किंवा स्क्रीनवर निवडा.",
+        "bn-IN": f"আমি {app_name} অ্যাপেই আছি। যোগাযোগের সঠিক নাম বলুন বা স্ক্রিনে বেছে নিন।",
+        "gu-IN": f"હું {app_name}માં જ છું. સંપર્કનું સાચું નામ કહો અથવા સ્ક્રીન પર પસંદ કરો.",
+        "kn-IN": f"ನಾನು {app_name}ನಲ್ಲೇ ಇದ್ದೇನೆ. ಸಂಪರ್ಕದ ನಿಖರ ಹೆಸರನ್ನು ಹೇಳಿ ಅಥವಾ ಪರದೆಯಲ್ಲಿ ಆಯ್ಕೆಮಾಡಿ.",
+        "ml-IN": f"ഞാൻ {app_name} ആപ്പിൽ തന്നെയുണ്ട്. കോൺടാക്റ്റിന്റെ കൃത്യമായ പേര് പറയുക അല്ലെങ്കിൽ സ്ക്രീനിൽ തിരഞ്ഞെടുക്കുക.",
+        "pa-IN": f"ਮੈਂ {app_name} ਵਿੱਚ ਹੀ ਹਾਂ। ਸੰਪਰਕ ਦਾ ਸਹੀ ਨਾਮ ਦੱਸੋ ਜਾਂ ਸਕ੍ਰੀਨ ਉੱਤੇ ਚੁਣੋ।",
+        "od-IN": f"ମୁଁ {app_name}ରେ ହିଁ ଅଛି। ସମ୍ପର୍କର ସଠିକ୍ ନାମ କୁହନ୍ତୁ କିମ୍ବା ସ୍କ୍ରିନରେ ବାଛନ୍ତୁ।",
+    }
+    return replies.get(language_code, replies["en-IN"])
+
 EXPLANATORY_QUESTION = re.compile(
     r"(?:\b(?:how (?:do|can|to)|what is|where (?:do|can)|why does|steps to|explain how)\b|"
     r"\b(?:kaise|kya hai|kahan|kyun|kyon)\b|"
@@ -642,6 +661,7 @@ def _safe_plan(
     language_style: str = "natural",
     ui_nodes: list[Any] | dict[str, Any] | None = None,
     step_history: list[Any] | None = None,
+    goal_state: dict[str, Any] | None = None,
 ) -> PlannedAction:
     try:
         plan = PlannedAction.model_validate_json(content)
@@ -669,6 +689,73 @@ def _safe_plan(
         if re.search(r"\b(?:do you want me|would you like me|shall i)\b", plan.spoken_reply, re.IGNORECASE):
             plan.spoken_reply = _question_answer_fallback(language_code, language_style)
         return plan
+
+    state = goal_state if isinstance(goal_state, dict) else {}
+    call_task = _is_call_request(goal) or state.get("intent") == "place_call"
+    if call_task:
+        pinned_package = str(state.get("target_package") or "").strip()
+        pinned_app = str(state.get("target_app") or "Phone").strip() or "Phone"
+        action_package = str(plan.package_name or "").strip()
+        action_app = str(plan.target_text or "").strip()
+        wrong_navigation = plan.action in {NextAction.OPEN_URL, NextAction.SEARCH_YOUTUBE, NextAction.WEB_SEARCH}
+        wrong_app = plan.action == NextAction.OPEN_APP and (
+            (bool(pinned_package) and action_package != pinned_package)
+            or (not pinned_package and action_app.lower() not in {pinned_app.lower(), "phone", "dialer"})
+        )
+        if wrong_navigation or wrong_app:
+            plan.target_node_id = None
+            plan.target_bounds = None
+            plan.input_text = None
+            plan.direction = None
+            plan.url = None
+            plan.query = None
+            plan.requires_confirmation = False
+            if pinned_package and current_package == pinned_package:
+                plan.action = NextAction.ASK_CONFIRMATION
+                plan.is_terminal = False
+                plan.package_name = pinned_package
+                plan.spoken_reply = _call_recovery_text(language_code, language_style, pinned_app)
+                plan.reasoning_short = "Blocked unrelated navigation while staying in the selected calling app."
+            else:
+                plan.action = NextAction.OPEN_APP
+                plan.is_terminal = False
+                plan.target_text = pinned_app
+                plan.package_name = pinned_package or None
+                plan.spoken_reply = _app_open_reply(pinned_app, language_code, language_style)
+                plan.reasoning_short = "Kept the call request in its selected calling app."
+            return plan
+
+        if plan.action == NextAction.DONE:
+            plan.target_node_id = None
+            plan.target_bounds = None
+            plan.requires_confirmation = False
+            plan.url = None
+            plan.query = None
+            if pinned_package and current_package != pinned_package:
+                plan.action = NextAction.OPEN_APP
+                plan.is_terminal = False
+                plan.target_text = pinned_app
+                plan.package_name = pinned_package
+                plan.spoken_reply = _app_open_reply(pinned_app, language_code, language_style)
+                plan.reasoning_short = "Opened the selected calling app before continuing the call request."
+            else:
+                plan.action = NextAction.ASK_CONFIRMATION
+                plan.is_terminal = False
+                plan.target_text = None
+                plan.package_name = pinned_package or None
+                plan.spoken_reply = _call_recovery_text(language_code, language_style, pinned_app)
+                plan.reasoning_short = "A call is not reported complete before the user confirms the call control."
+            return plan
+
+        if plan.action == NextAction.TAP:
+            call_label = _call_target_label(plan, ui_nodes)
+            is_phone_app_icon = action_app.lower() in {"phone", "phone app", "dialer"}
+            if CALL_CONTROL.search(call_label) and not is_phone_app_icon:
+                plan.requires_confirmation = True
+                plan.is_terminal = True
+                plan.spoken_reply = _call_confirmation_text(language_code, language_style)
+                plan.reasoning_short = "The final call control needs explicit user confirmation."
+                return plan
 
     if is_show_me_goal(goal):
         return _show_me_next_step(plan, goal, current_package, language_code, language_style, ui_nodes)
@@ -702,16 +789,30 @@ def _safe_plan(
         plan.reasoning_short = "Explicit safe app launch request."
         return plan
 
-    # Opening/searching a calling app is safe. Only the actual call control is
-    # held for confirmation, so Ollie never places a call as a side effect.
-    if _is_call_request(goal) and plan.action == NextAction.TAP:
-        call_label = _call_target_label(plan, ui_nodes)
-        is_phone_app_icon = (plan.target_text or "").strip().lower() in {"phone", "phone app", "dialer"}
-        if CALL_CONTROL.search(call_label) and not is_phone_app_icon:
-            plan.requires_confirmation = True
-            plan.spoken_reply = _call_confirmation_text(language_code, language_style)
-            plan.reasoning_short = "The final call control needs explicit user confirmation."
-            return plan
+    # Native search/navigation tools must match the spoken goal. This catches
+    # cross-task hallucinations such as opening YouTube for a phone-call request.
+    unmatched_navigation = (
+        plan.action == NextAction.SEARCH_YOUTUBE and _youtube_query(goal) is None
+    ) or (
+        plan.action == NextAction.WEB_SEARCH and _web_search_query(goal) is None
+    ) or (
+        plan.action == NextAction.OPEN_URL and _explicit_url(goal) is None
+    )
+    if unmatched_navigation:
+        plan.action = NextAction.ASK_CONFIRMATION
+        plan.is_terminal = False
+        plan.target_node_id = None
+        plan.target_text = None
+        plan.target_bounds = None
+        plan.input_text = None
+        plan.direction = None
+        plan.package_name = None
+        plan.url = None
+        plan.query = None
+        plan.requires_confirmation = False
+        plan.spoken_reply = "I didn't hear a request to search or open that. Please repeat the task you want me to do."
+        plan.reasoning_short = "Blocked a navigation action that did not match the spoken goal."
+        return plan
 
     if SENSITIVE_ACTION.search(goal):
         control = _sensitive_control(goal, ui_nodes or [])
@@ -924,7 +1025,9 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         "Respect goal_state.target_package when present. Never switch apps based on a recipient or email domain. "
         "For open_app, use the app package from a launcher node when available; otherwise put the spoken app label in target_text and leave package_name null. "
         "For a request to call a person, Ollie routes to Phone/Dialer unless the user clearly names WhatsApp, Telegram, or Instagram; keep the full contact goal and use that app. "
-        "Find the requested contact first. Searching for a contact is safe. Never tap Call, Voice call, Audio call, or Video call until returning that final tap with requires_confirmation=true; "
+        "When goal_state.intent is place_call, remain inside goal_state.target_package. Never open YouTube, a browser, a URL, or another app for that call. "
+        "Find the requested contact first. Searching for a contact is safe. If the contact or next step is unclear, ask the user instead of guessing. "
+        "Never tap Call, Voice call, Audio call, or Video call until returning that final tap with requires_confirmation=true and is_terminal=true; "
         "say that the user should check the contact name before confirming. Do not use a social app when the user says not to use it. "
         "Use open_url for a website, search_youtube for a YouTube search (set auto_play_first only if requested), and web_search for a Google/web search. "
         "For a local file search, open Files first, then use the visible search control, type the requested filename, and set submit_search=true. "
@@ -978,6 +1081,7 @@ def _plan_impl(client: SarvamAI, request: PlanRequest) -> PlannedAction:
         request.language_style,
         request.ui_nodes,
         request.step_history,
+        request.goal_state,
     )
 
 

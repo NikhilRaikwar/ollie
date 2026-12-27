@@ -40,5 +40,22 @@ class GoalPlannerTests(unittest.TestCase):
                                       "query": None, "message": None, "contact": None, "unexpected": "x"})
 
 
+
+    def test_explicit_app_and_spoken_domain_are_preserved(self):
+        payload = {
+            "intent": "send_message", "target_app": "whatsapp", "target_package": "wrong.package",
+            "slots": {"to": None, "cc": None, "subject": "Hello", "body": "Hi",
+                      "query": None, "message": "Hi", "contact": "Someone"},
+            "subgoals": [], "missing_required_slots": [],
+            "needs_confirmation_before_irreversible_action": False,
+            "language_code": "hi-IN", "language_style": "casual_hinglish", "spoken_reply": "Draft bana raha hoon.",
+        }
+        client = MagicMock()
+        client.chat.completions_v2.return_value = SimpleNamespace(content=json.dumps(payload))
+        plan = plan_goal(client, GoalRequest(goal="Gmail mein a@gmailcom ko mail draft karo",
+                         requested_app="Gmail", intent_hint="draft_email"), lambda response: response.content)
+        self.assertEqual((plan.intent, plan.target_app, plan.slots.to), ("draft_email", "Gmail", "a@gmail.com"))
+        self.assertIsNone(plan.target_package)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,85 @@
+package ai.ollie.app
+
+import android.os.Build
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+internal suspend fun OllieAccessibilityService.awaitScreen(timeout: Long, predicate: () -> Boolean): Boolean =
+    withTimeoutOrNull(timeout) {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (predicate()) return@withTimeoutOrNull true
+            val version = uiEvents.value
+            withTimeoutOrNull(250) { uiEvents.first { it != version } }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        false
+    } ?: false
+
+internal suspend fun OllieAccessibilityService.verifyAction(
+    plan: JSONObject, before: JSONObject?, expectedPackage: String?,
+): Boolean {
+    val action = plan.optString("action")
+    val id = plan.optString("target_node_id").takeUnless { it.isBlank() || it == "null" }
+    val old = id?.let { recordedTarget(it) }
+    val previous = ScreenIndex.signature(before)
+    val input = plan.optString("input_text")
+    if (action == "type" && id != null) {
+        fun matches() = liveTarget(id, afterAction = true)?.let {
+            NodeMatching.verifiedType(input, it.text?.toString().orEmpty())
+        } == true
+        var typed = awaitScreen(1500) { matches() }
+        if (!typed) {
+            val field = liveTarget(id, afterAction = true) ?: return false
+            val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val previous = runCatching { clipboard.primaryClip }.getOrNull()
+            try {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Ollie", input))
+                field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, android.os.Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, field.text?.length ?: 0)
+                })
+                field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                typed = awaitScreen(1500) { matches() }
+            } finally {
+                if (runCatching { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == input }.getOrDefault(false)) {
+                    if (previous != null) runCatching { clipboard.setPrimaryClip(previous) }
+                    else if (Build.VERSION.SDK_INT >= 28) runCatching { clipboard.clearPrimaryClip() }
+                }
+            }
+        }
+        if (!typed) return false
+        if (plan.optBoolean("submit_search") && Build.VERSION.SDK_INT >= 30) {
+            val context = listOfNotNull(old?.resourceId, old?.hint, old?.description).joinToString(" ")
+            if (!context.contains("search", true)) return false
+            val field = liveTarget(id, afterAction = true) ?: return false
+            val previousSearch = ScreenIndex.signature(snapshotActiveWindow())
+            if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
+            return awaitScreen(6000) { ScreenIndex.signature(snapshotActiveWindow()) != previousSearch }
+        }
+        return true
+    }
+    val verified = awaitScreen(if (action in setOf("open_app", "open_url", "search_youtube", "web_search")) 12000 else 6000) {
+        if (action == "open_app" && expectedPackage != null)
+            return@awaitScreen snapshotActiveWindow().optString("package") == expectedPackage
+        if (old?.checkable == true && id != null) {
+            val node = liveTarget(id, afterAction = true) ?: return@awaitScreen false
+            val desired = if (plan.has("desired_checked")) plan.optBoolean("desired_checked") else !old.checked!!
+            return@awaitScreen node.isCheckable && node.isChecked == desired
+        }
+        val current = snapshotActiveWindow()
+        current.optString("package").isNotBlank() && ScreenIndex.signature(current) != previous
+    }
+    if (!verified) return false
+    if (action == "type" && plan.optBoolean("submit_search") && id != null && Build.VERSION.SDK_INT >= 30) {
+        val field = liveTarget(id, afterAction = true) ?: return false
+        val previousSearch = ScreenIndex.signature(snapshotActiveWindow())
+        if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
+        return awaitScreen(6000) { ScreenIndex.signature(snapshotActiveWindow()) != previousSearch }
+    }
+    return true
+}

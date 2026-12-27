@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,14 +39,17 @@ class GoalRequest(StrictModel):
     language_code: str = "en-IN"
     language_style: str = "natural"
     generation_id: int = 0
+    requested_app: str | None = None
+    intent_hint: str | None = None
 
 
 def plan_goal(client, request: GoalRequest, get_content) -> GoalPlan:
     instructions = (
         "Interpret the whole Android task once. Return the exact schema. "
         "Recognize Hindi, Hinglish and regional languages. Preserve dictated facts and language. "
-        "For email drafts use draft_email and gmail, with to, a short subject and body. Use gmail for an unspecified mail app. "
-        "For WhatsApp messages use send_message and whatsapp, with contact and message. "
+        "For email drafts use draft_email with to, a short subject and body. Preserve the explicitly requested app. "
+        "For messages use send_message with contact and message. Never substitute an app based on an email domain. "
+        "If no app was requested, leave target_app and target_package null. "
         "Never invent contact addresses or facts. A name is a valid recipient to look up. "
         "For a draft only the recipient is required. Ask for a missing recipient once. "
         "Drafting or typing never sends. If the user explicitly asks to send, include stop_before_send "
@@ -63,4 +67,15 @@ def plan_goal(client, request: GoalRequest, get_content) -> GoalPlan:
         }},
         max_tokens=800,
     )
-    return GoalPlan.model_validate_json(get_content(response))
+    plan = GoalPlan.model_validate_json(get_content(response))
+    if request.intent_hint == "draft_email":
+        plan.intent = "draft_email"
+        plan.target_app = request.requested_app
+        plan.target_package = None
+        addresses = re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+", request.goal)
+        if len(addresses) == 1:
+            address = addresses[0].rstrip(".")
+            local, domain = address.rsplit("@", 1)
+            domain = {"gmailcom": "gmail.com", "yahoocom": "yahoo.com", "outlookcom": "outlook.com"}.get(domain.lower(), domain)
+            plan.slots.to = local + "@" + domain
+    return plan

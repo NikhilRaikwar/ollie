@@ -13,6 +13,7 @@ internal class GoalState(
     val goalId: String = UUID.randomUUID().toString(),
     var startedAt: Long = System.currentTimeMillis(),
     val needsConfirmation: Boolean = false,
+    var targetPackage: String? = null,
 ) {
     val completedSubgoals = linkedSetOf<String>()
     val filledFields = linkedMapOf<String, String>()
@@ -49,7 +50,8 @@ internal class GoalState(
         val field = awaitingAnswerFor ?: return false
         if (value.isBlank()) return false
         val slot = when (field) { "to_email" -> "to"; "contact_lookup" -> "contact"; else -> field }
-        slots[slot] = value.trim().replace(Regex("\\s+ko$", RegexOption.IGNORE_CASE), "").trim()
+        val normalized = if (value.contains("@") || field == "to_email") EmailAddress.fromText(value) ?: return false else value
+        slots[slot] = normalized.trim().replace(Regex("\\s+ko$", RegexOption.IGNORE_CASE), "").trim()
         waitingSince?.let { startedAt += System.currentTimeMillis() - it }
         waitingSince = null
         awaitingAnswerFor = null
@@ -65,7 +67,7 @@ internal class GoalState(
 
     fun toJson(): JSONObject = JSONObject()
         .put("goal_id", goalId).put("raw_goal", rawGoal).put("intent", intent)
-        .put("target_app", targetApp ?: JSONObject.NULL)
+        .put("target_app", targetApp ?: JSONObject.NULL).put("target_package", targetPackage ?: JSONObject.NULL)
         .put("slots", JSONObject(slots.mapValues { it.value ?: JSONObject.NULL }))
         .put("subgoals", JSONArray(subgoals)).put("completed_subgoals", JSONArray(completedSubgoals.toList()))
         .put("filled_fields", JSONObject(filledFields as Map<*, *>))

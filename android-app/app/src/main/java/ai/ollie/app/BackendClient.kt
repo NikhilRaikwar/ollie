@@ -33,9 +33,11 @@ object BackendClient {
     }
 
     fun goal(baseUrl: String, goal: String, language: String, style: String, generation: Long,
+             requestedApp: String? = null, intentHint: String? = null,
              callback: (Result<JSONObject>) -> Unit) = async(callback) {
         postJson("$baseUrl/api/agent-goal", JSONObject().put("goal", goal).put("language_code", language)
-            .put("language_style", style).put("generation_id", generation))
+            .put("language_style", style).put("generation_id", generation)
+            .put("requested_app", requestedApp).put("intent_hint", intentHint))
     }
 
     fun plan(

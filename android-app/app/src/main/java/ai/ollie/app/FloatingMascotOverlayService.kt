@@ -411,13 +411,15 @@ class FloatingMascotOverlayService : Service() {
         val goal = text.trim()
         if (goal.isEmpty()) { setTaskBusy(false); setState("Ready"); return }
         val pending = goalState
-        val explicitNewTask = Regex("\\b(stop|ruk|ruko|cancel|kholo|open|whatsapp|gmail|youtube)\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal)
-        if (pending?.awaitingAnswerFor != null && !explicitNewTask && pending.answer(goal)) {
+        if (pending?.awaitingAnswerFor != null && (!UniversalCommands.isNewCommand(goal) || EmailAddress.candidates(goal).isNotEmpty())) {
+            if (!pending.answer(goal)) {
+                setTaskBusy(false); setState("Please confirm the email address"); return
+            }
             val generation = coordinator.interrupt()
             taskCancelled = false
             listeningPill?.visibility = View.GONE
             setTaskBusy(true)
-            runGoalForm(pending, generation)
+            runEmailDraft(pending, generation)
             return
         }
         goalState = null
@@ -433,74 +435,92 @@ class FloatingMascotOverlayService : Service() {
         loopStep = 0
         finishedReply = false
         listeningPill?.visibility = View.GONE
+        val settingsPage = PlatformSettings.page(goal)
+        if (settingsPage != null && !taskShowMe) {
+            val access = OllieAccessibilityService.current()
+            if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
+            coordinator.runCurrent(generation) {
+                val ok = PlatformSettings.open(this@FloatingMascotOverlayService, access, settingsPage) {
+                    coordinator.isCurrent(generation) && !taskCancelled
+                }
+                if (!coordinator.isCurrent(generation)) return@runCurrent
+                setTaskBusy(false); setState(if (ok) "All set" else "Please check Settings")
+            }
+            return
+        }
         val local = LocalIntentRouter.route(goal)
         if (local?.optString("action") == "stop") { cancelCurrentTask(); return }
         setTaskBusy(true)
         setState("Understanding…")
         if (local != null && !taskShowMe) {
             when (local.optString("action")) {
-                "back", "home" -> {
-                    val service = OllieAccessibilityService.current()
-                    val ok = service?.navigate(local.optString("action")) == true
-                    setTaskBusy(false)
-                    setState(if (ok) "All set" else "Turn on access")
-                }
+                "back", "home" -> continuePlan(local, history, 0)
                 else -> continuePlan(local, history, 0)
             }
             speakText(local.optString("spoken_reply"), generation)
             return
         }
-        goalState = GoalState(goal)
-        val formRequest = !taskShowMe && Regex("gmail|whats\\s*app|e-?mail|\\bmail\\b|ईमेल|व्हाट्सएप", RegexOption.IGNORE_CASE).containsMatchIn(goal) &&
-            Regex("draft|mail|message|msg|likh|bhej|send|compose|लिख|भेज", RegexOption.IGNORE_CASE).containsMatchIn(goal)
-        if (formRequest) {
-            BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation) { result ->
+        val wifiDesired = UniversalCommands.wifiDesired(goal)
+        if (wifiDesired != null && !taskShowMe) {
+            val access = OllieAccessibilityService.current()
+            if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
+            coordinator.runCurrent(generation) {
+                val ok = UniversalWifiTask(this@FloatingMascotOverlayService, access,
+                    { coordinator.isCurrent(generation) && !taskCancelled }) { if (coordinator.isCurrent(generation)) setState(it) }.run(wifiDesired)
+                if (!coordinator.isCurrent(generation)) return@runCurrent
+                setTaskBusy(false)
+                setState(if (ok) "All set" else "Please check Wi-Fi settings")
+                if (ok) addActivity("Wi-Fi state verified") else addActivity("Ollie paused", "Please use the Wi-Fi switch on screen.")
+            }
+            return
+        }
+        val mentions = AppResolution(this).mentioned(goal)
+        if (mentions.size > 1) {
+            setTaskBusy(false); setState("Please name one app"); return
+        }
+        val explicit = mentions.singleOrNull()
+        goalState = GoalState(goal, targetApp = explicit?.label, targetPackage = explicit?.packageName)
+        if (!taskShowMe && UniversalCommands.isEmailDraft(goal, explicit?.let { it.packageName in AppResolution(this).emailHandlers() } == true)) {
+            BackendClient.goal(baseUrl, goal, currentLanguage, currentLanguageStyle, generation, explicit?.label, "draft_email") { result ->
                 if (generation != taskGeneration || taskCancelled) return@goal
                 val plan = result.getOrNull()
-                if (plan != null) {
-                    val state = GoalState.fromPlan(goal, plan)
-                    if ((state.intent == "draft_email" && state.targetApp.equals("gmail", true)) ||
-                        (state.intent == "send_message" && state.targetApp.equals("whatsapp", true))) {
-                        goalState = state
-                        if (state.slots["to"] != null || state.slots["contact"] != null) speakText(plan.optString("spoken_reply"), generation)
-                        runGoalForm(state, generation)
-                        return@goal
-                    }
+                if (plan == null) { setTaskBusy(false); setState("Could not prepare the draft"); return@goal }
+                val parsed = GoalState.fromPlan(goal, plan)
+                val addresses = EmailAddress.candidates(goal)
+                if (addresses.size > 1) {
+                    setTaskBusy(false); setState("Please provide one email address"); return@goal
                 }
-                requestInitialPlan(goal, generation)
+                val slots = parsed.slots.toMutableMap()
+                if (addresses.size == 1) slots["to"] = EmailAddress.normalize(addresses.single()) ?: addresses.single()
+                val state = GoalState(goal, intent = "draft_email", targetApp = explicit?.label, slots = slots,
+                    subgoals = parsed.subgoals, targetPackage = explicit?.packageName)
+                goalState = state
+                runEmailDraft(state, generation)
             }
         } else requestInitialPlan(goal, generation)
+
     }
 
-    private fun runGoalForm(state: GoalState, generation: Long) {
+    private fun runEmailDraft(state: GoalState, generation: Long) {
         val access = OllieAccessibilityService.current()
         if (access == null) { setTaskBusy(false); setState("Turn on access"); return }
         coordinator.runCurrent(generation) {
-            val result = GoalFormRunner(access, state, currentLanguage, currentLanguageStyle, { coordinator.isCurrent(generation) && !taskCancelled }) {
-                if (coordinator.isCurrent(generation)) setState(it)
-            }.run()
+            val result = UniversalEmailDraft(this@FloatingMascotOverlayService, access, state,
+                { coordinator.isCurrent(generation) && !taskCancelled }) { if (coordinator.isCurrent(generation)) setState(it) }.run()
             if (!coordinator.isCurrent(generation)) return@runCurrent
             when (result) {
-                FormResult.Complete -> {
+                DraftResult.Complete -> {
                     finishedReply = true
                     setTaskBusy(false); setState("All set")
-                    addActivity("Draft ready", "Your requested text is ready for review")
+                    addActivity("Draft ready", "Review your draft in the email app")
                     speakText(GoalPhrases.text("complete", currentLanguage, currentLanguageStyle), generation)
                 }
-                is FormResult.NeedInput -> {
-                    setTaskBusy(false)
-                    setState("Listening…")
-                    listeningPill?.text = result.prompt
-                    listeningPill?.visibility = View.VISIBLE
+                is DraftResult.NeedInput -> {
+                    setTaskBusy(false); setState("Listening…")
+                    listeningPill?.text = result.prompt; listeningPill?.visibility = View.VISIBLE
                     speakText(result.prompt, generation)
                 }
-                FormResult.ConfirmSend -> {
-                    val proposal = JSONObject().put("action", "tap").put("target_text", "Send")
-                        .put("requires_confirmation", true).put("is_terminal", true)
-                        .put("spoken_reply", "Your draft is ready. Confirm before sending.")
-                    acceptPlan(proposal, history, state.stepCount, null)
-                }
-                is FormResult.Blocked -> {
+                is DraftResult.Blocked -> {
                     setTaskBusy(false); setState("Needs your help")
                     addActivity("Ollie paused", result.message)
                 }
@@ -510,6 +530,12 @@ class FloatingMascotOverlayService : Service() {
 
     private fun requestInitialPlan(goal: String, generation: Long) {
         val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow() ?: JSONObject().put("nodes", JSONArray())
+        val pinned = goalState?.targetPackage
+        if (!taskShowMe && pinned != null && snapshot.optString("package") != pinned) {
+            val launch = JSONObject().put("action", "open_app").put("package_name", pinned)
+                .put("is_terminal", false).put("requires_confirmation", false)
+            continuePlan(launch, history, 0); return
+        }
         BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
             snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle,
             goalState?.toJson(), generation) { result ->
@@ -599,7 +625,20 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         goalState?.rememberScreen(windowKey(before))
-        val success = executeNativeAction(plan) || service?.executeProposedAction(plan, userConfirmed = false) == true
+        if (action == "open_app") {
+            goalState?.targetPackage?.let { plan.put("package_name", it) }
+        }
+        val pinned = goalState?.targetPackage
+        if (pinned != null && action in setOf("tap", "type", "scroll") &&
+            before?.optString("package") != pinned) {
+            setTaskBusy(false); setState("The requested app is not open"); return
+        }
+        val expectedPackage = if (action == "open_app") AppResolution(this).resolve(
+            plan.optString("package_name").takeUnless { it.isBlank() || it == "null" } ?: plan.optString("target_text")
+        ) else null
+        val bound = action !in setOf("tap", "type", "scroll") ||
+            service?.bindTarget(plan, action == "type") != null
+        val success = bound && (executeNativeAction(plan) || service?.executeProposedAction(plan, userConfirmed = false) == true)
         if (!success && service == null && action !in setOf("open_url", "search_youtube", "web_search", "open_app")) {
             setTaskBusy(false)
             setState("Turn on access")
@@ -631,6 +670,24 @@ class FloatingMascotOverlayService : Service() {
             addActivity("Ollie paused", "That control wasn’t visible on the current screen")
             return
         }
+        val generation = taskGeneration
+        if (service == null) {
+            setTaskBusy(false); setState("Cannot verify without screen access"); return
+        }
+        coordinator.observe(generation) {
+            val verified = service.verifyAction(plan, before, expectedPackage)
+            if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
+            if (!verified) {
+                setTaskBusy(false); setState("Action could not be verified")
+                addActivity("Ollie paused", "Check the current screen before continuing.")
+                return@observe
+            }
+            completeVerifiedAction(plan, steps, step, tuple, before)
+        }
+    }
+
+    private fun completeVerifiedAction(plan: JSONObject, steps: JSONArray, step: Int, tuple: String, before: JSONObject?) {
+        val action = plan.optString("action")
         goalState?.completedSubgoals?.add("step_${step + 1}")
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text")).put("input_text", plan.optString("input_text")).put("key", tuple).put("reasoning_short", plan.optString("reasoning_short")))
         addActivity(actionActivity(plan), "Step ${step + 1} of your request")
@@ -676,18 +733,7 @@ class FloatingMascotOverlayService : Service() {
         plan.optString("action"), plan.optString("target_text"), plan.optString("input_text"),
     )
 
-    private fun windowKey(snapshot: JSONObject?): String {
-        if (snapshot == null) return ""
-        val nodes = snapshot.optJSONArray("nodes")
-        val labels = (0 until (nodes?.length() ?: 0)).mapNotNull { index ->
-            nodes?.optJSONObject(index)?.let { node ->
-                listOf("id", "className", "text", "contentDescription", "hint").joinToString("|") { key ->
-                    node.optString(key).lowercase().replace(Regex("\\b\\d{1,2}:\\d{2}(:\\d{2})?\\b"), "<time>").trim()
-                }
-            }
-        }.sorted().joinToString("\n")
-        return snapshot.optString("package") + "|" + snapshot.optString("window") + "|" + labels.hashCode()
-    }
+    private fun windowKey(snapshot: JSONObject?) = ScreenIndex.signature(snapshot)
 
     private fun waitForWindowChange(before: JSONObject?, generation: Long, attempt: Int, callback: (JSONObject?) -> Unit) {
         coordinator.observe(generation) {
@@ -1132,15 +1178,7 @@ class FloatingMascotOverlayService : Service() {
         return runCatching { startActivity(intent); true }.getOrDefault(false)
     }
 
-    private fun resolveAppPackage(requested: String): String? {
-        if (requested.matches(Regex("(?:com|org)\\.[A-Za-z0-9_.]+")) && packageManager.getLaunchIntentForPackage(requested) != null) return requested
-        val query = requested.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(launcher, 0).firstOrNull { info ->
-            val label = info.loadLabel(packageManager).toString().lowercase(Locale.ROOT)
-            label == query || label.contains(query) || (query in setOf("files", "my files") && (label.contains("file") || info.activityInfo.packageName.contains("documentsui", true)))
-        }?.activityInfo?.packageName
-    }
+    private fun resolveAppPackage(requested: String): String? = AppResolution(this).resolve(requested)
 
     private fun updateDismissTarget(rawX: Float, rawY: Float) {
         val manager = windowManager ?: return

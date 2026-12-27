@@ -1,0 +1,67 @@
+package ai.ollie.app
+
+import android.content.Context
+import android.content.Intent
+import android.net.wifi.WifiManager
+import android.provider.Settings
+
+internal object WifiSelection {
+    private val wifi = Regex("""(?i)(?:\bwi[\s-]?fi\b|वाई[\s-]?फाई|वाइ[\s-]?फाइ|விவைபை|వైఫై)""")
+    fun select(nodes: List<IndexedNode>): IndexedNode? {
+        val byId = nodes.associateBy { it.id }
+        return nodes.filter { node ->
+            if (!node.visible || !node.enabled || !node.checkable) return@filter false
+            val labels = mutableListOf<String>()
+            labels += node.labels
+            var parent = byId[node.parentId]
+            repeat(2) {
+                parent?.let { labels += it.labels; parent = byId[it.parentId] }
+            }
+            labels.any { wifi.containsMatchIn(it) }
+        }.singleOrNull()
+    }
+
+    fun shouldToggle(desired: Boolean, actual: Boolean?, checked: Boolean?): Boolean =
+        actual != null && checked != null && actual == checked && actual != desired
+}
+
+internal class UniversalWifiTask(
+    private val context: Context, private val access: OllieAccessibilityService,
+    private val current: () -> Boolean, private val stage: (String) -> Unit,
+) {
+    private fun state(): Boolean? = runCatching {
+        (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled
+    }.getOrNull()
+
+    suspend fun run(desired: Boolean): Boolean {
+        if (!current()) return false
+        if (state() == desired) return true
+        val intent = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(context.packageManager) == null) return false
+        stage("Opening Wi-Fi settings…")
+        if (runCatching { context.startActivity(intent); true }.getOrDefault(false).not()) return false
+        val settingsPackage = intent.resolveActivity(context.packageManager)?.packageName ?: return false
+        var target: IndexedNode? = null
+        val ready = access.awaitScreen(10000) {
+            if (!current()) return@awaitScreen false
+            val snapshot = access.snapshotActiveWindow()
+            if (snapshot.optString("package") == settingsPackage)
+                target = WifiSelection.select(ScreenIndex.indexed(snapshot))
+            target != null || state() == desired
+        }
+        if (!ready || !current()) return false
+        if (state() == desired) return true
+        val node = target ?: return false
+        if (!WifiSelection.shouldToggle(desired, state(), node.checked)) return false
+        val live = access.liveTarget(node.id) ?: return false
+        if (!live.isCheckable || live.isChecked != node.checked || !current()) return false
+        stage("Acting…")
+        if (!access.clickTarget(live)) return false
+        stage("Waiting…")
+        return access.awaitScreen(10000) {
+            if (!current()) return@awaitScreen false
+            val checked = access.liveTarget(node.id, afterAction = true)?.takeIf { it.isCheckable }?.isChecked
+            NodeMatching.verifiedToggle(desired, checked, state())
+        }
+    }
+}

@@ -17,6 +17,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .feedback import router as feedback_router
 from .goal_planner import GoalPlan, GoalRequest, plan_goal, Turn
 from .limits import CreditLimits, SITE, LOCAL, validate_audio
 from sarvamai import SarvamAI
@@ -1307,6 +1308,7 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
 
 
 app = FastAPI(title="Ollie Backend Proxy", version="1.1.0")
+app.include_router(feedback_router)
 
 from .voice_stream import voice_socket
 app.websocket("/ws/voice")(voice_socket)

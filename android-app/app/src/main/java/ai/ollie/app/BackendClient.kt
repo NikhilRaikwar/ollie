@@ -158,7 +158,8 @@ object BackendClient {
         val client = if (document) http.newBuilder().readTimeout(220, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS).build() else http
         val call = client.newCall(request)
-        if (!document) calls.add(call)
+        // Voice Stop must not cancel a form the user is submitting separately.
+        if (!document && request.url.encodedPath != "/api/feedback") calls.add(call)
         try {
             return call.execute().use { response ->
                 val bytes = response.body?.bytes() ?: ByteArray(0)
@@ -170,7 +171,7 @@ object BackendClient {
             }
         } finally { calls.remove(call) }
     }
-    private class BackendHttpException(val status: Int, detail: String) : IOException("Backend returned HTTP $status: $detail")
+    internal class BackendHttpException(val status: Int, val detail: String) : IOException("Backend returned HTTP $status: $detail")
 
     private fun <T> async(
         callback: (Result<T>) -> Unit,

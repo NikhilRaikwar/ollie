@@ -2,6 +2,7 @@ package ai.ollie.app
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,50 +19,75 @@ internal object WakePhrase {
     }
 }
 
+/** Require a short run of voice energy before an automatic capture can submit a turn. */
+internal class SpeechActivity {
+    private var consecutiveMs = 0
+    fun voiced(rms: Double, durationMs: Int): Boolean {
+        consecutiveMs = if (rms >= 450.0) consecutiveMs + durationMs else 0
+        return consecutiveMs >= 120
+    }
+}
+
+/** No partial hypothesis, timeout or recognizer error can open the command microphone. */
+internal class WakeGate {
+    private var blockedUntil = 0L
+    private val explicit = Regex("""(?i)^(?:hey|हे|हेय)[,\s]+""")
+
+    fun accept(raw: String, final: Boolean, confidence: Float?, strict: Boolean, now: Long): String? {
+        if (!final || now < blockedUntil) return null
+        val phrase = raw.trim()
+        val named = explicit.containsMatchIn(phrase)
+        if (strict && !named) return null
+        if (confidence != null && confidence != -1f &&
+            (!confidence.isFinite() || confidence < (if (named) 0.68f else 0.8f))) return null
+        val command = WakePhrase.command(phrase.replaceFirst(explicit, "")) ?: return null
+        if (WakePhrase.command(command) != null) return null
+        blockedUntil = now + 1800
+        return command
+    }
+
+    companion object {
+        fun mayWake(busy: Boolean, playing: Boolean, recording: Boolean, media: Boolean,
+                    now: Long, quietUntil: Long) =
+            !busy && !playing && !recording && !media && now >= quietUntil
+
+        fun followWithoutName(wake: Boolean, follow: Boolean) = !wake && follow
+    }
+}
+
 // Only the installed offline recognizer can listen between requests.
 internal class WakeListener(
     private val context: Context,
     private val allowed: () -> Boolean,
-    private val interrupt: () -> Unit,
-    private val wake: (String?) -> Unit,
-    private val abandoned: () -> Unit,
+    private val strict: () -> Boolean,
+    private val wake: (String) -> Unit,
     private val unavailable: () -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
+    private val gate = WakeGate()
     private var recognizer: SpeechRecognizer? = null
-    private var activated = false
     private var next = 0L
-    private val deadline = Runnable {
-        if (activated && allowed()) deliver(null)
-        else release()
-    }
-    private fun deliver(command: String?) {
-        activated = false
-        next = SystemClock.elapsedRealtime() + 900
-        release()
-        wake(command)
-    }
+    private val deadline = Runnable { release() }
     private var errors = 0
     private fun release() {
         handler.removeCallbacks(deadline)
-        if (activated) {
-            activated = false
-            abandoned()
-        }
         val old = recognizer
         recognizer = null
         runCatching { old?.cancel() }
         runCatching { old?.destroy() }
     }
+
     fun stop() {
         handler.removeCallbacksAndMessages(null)
         release()
     }
+
     fun start() {
         stop()
         errors = 0
         handler.post(poll)
     }
+
     private val poll = object : Runnable {
         override fun run() {
             if (!allowed()) release()
@@ -71,8 +97,9 @@ internal class WakeListener(
             handler.postDelayed(this, 350)
         }
     }
+
     private fun listen() {
-        check(android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+        check(Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
         val engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = engine
         handler.postDelayed(deadline, 15000)
@@ -81,27 +108,21 @@ internal class WakeListener(
                 next = SystemClock.elapsedRealtime() + delay
                 release()
             }
-            fun checkWake(bundle: Bundle?, final: Boolean) {
+            override fun onPartialResults(results: Bundle?) = Unit
+            override fun onResults(results: Bundle?) {
                 if (recognizer !== engine) return
-                val heard = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                val command = WakePhrase.command(heard)
-                if (!allowed()) { finish(500); return }
-                if (command != null && !activated) {
-                    activated = true
-                    errors = 0
-                    handler.removeCallbacks(deadline)
-                    handler.postDelayed(deadline, 8000)
-                    interrupt()
-                }
-                if (final) {
-                    if (activated) deliver(command) else finish(350)
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                val score = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.firstOrNull()
+                val command = if (allowed()) gate.accept(text, true, score, strict(), SystemClock.elapsedRealtime()) else null
+                errors = 0
+                finish(if (command == null) 350 else 900)
+                if (command != null) {
+                    // Give the OS recognizer time to release its mic before AudioRecord starts.
+                    handler.postDelayed({ if (allowed()) wake(command) }, 160)
                 }
             }
-            override fun onPartialResults(results: Bundle?) = checkWake(results, false)
-            override fun onResults(results: Bundle?) = checkWake(results, true)
             override fun onError(error: Int) {
                 if (recognizer !== engine) return
-                if (activated && allowed()) { deliver(null); return }
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     errors = 0
                     finish(500)
@@ -118,6 +139,6 @@ internal class WakeListener(
         engine.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
     }
 }

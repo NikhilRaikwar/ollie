@@ -53,14 +53,15 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
         runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false) }
     fun granted(name: String) = ContextCompat.checkSelfPermission(context, name) == PackageManager.PERMISSION_GRANTED
     @Suppress("UNUSED_VARIABLE") val refresh = revision
-    val enabled = prefs.getBoolean("follow", false) && prefs.getBoolean("wake", false) && supported &&
+    val phrase = if (prefs.getBoolean("strict_wake", true)) "Hey Ollie" else "Ollie"
+    val enabled = prefs.getBoolean("wake", false) && supported &&
         granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.RECORD_AUDIO)
     var explain by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         denied = !granted(Manifest.permission.READ_PHONE_STATE) || !granted(Manifest.permission.RECORD_AUDIO)
         if (!denied) {
-            prefs.edit().putBoolean("follow", true).putBoolean("wake", true).apply()
+            prefs.edit().putBoolean("follow", false).putBoolean("wake", true).apply()
             onChange()
             onWake()
         }
@@ -78,19 +79,19 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = DeepBlue)
                 Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
-                    Text("Say “Ollie”", color = Ink)
+                    Text("Say “$phrase”", color = Ink)
                     Text(when {
                         !supported -> "Offline voice unavailable. Tap the bubble."
                         denied -> "Allow microphone and phone access."
                         enabled && !running -> "Wake Ollie once to start"
-                        enabled -> "Hands-free while awake"
+                        enabled -> "Say the name each time"
                         else -> "Talk without tapping"
                     }, color = Muted, fontSize = 12.sp)
                 }
                 Switch(checked = enabled, enabled = supported, onCheckedChange = {
                     if (it) explain = true
                     else {
-                        prefs.edit().putBoolean("wake", false).apply()
+                        prefs.edit().putBoolean("wake", false).putBoolean("follow", false).apply()
                         onChange()
                     }
                 })
@@ -98,8 +99,8 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
         }
     }
     if (explain) AlertDialog(onDismissRequest = { explain = false },
-        title = { Text("Say “Ollie” to start") },
-        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. The mic stays ready for 8 seconds after replies. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
+        title = { Text("Say “$phrase” to start") },
+        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Say “$phrase” before each request. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
         confirmButton = { TextButton(onClick = {
             explain = false
             permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE))
@@ -109,6 +110,8 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
 
 @Composable
 internal fun FeedbackDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var offerEmail by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -119,12 +122,23 @@ internal fun FeedbackDialog(onClose: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!sent) {
                     Text("Your message goes to the developer by email via Resend. Leave out passwords, PINs and personal details.")
-                    OutlinedTextField(value = message, onValueChange = { message = it.take(1500); result = null },
+                    OutlinedTextField(value = message, onValueChange = { message = it.take(1500); result = null; offerEmail = false },
                         enabled = !busy, minLines = 4, maxLines = 7, modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("What worked? What went wrong?") },
                         supportingText = { Text(message.length.toString() + " / 1500") })
                 }
                 result?.let { Text(it) }
+                if (offerEmail && !busy) {
+                    TextButton(onClick = {
+                        val email = android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                            android.net.Uri.parse("mailto:raikwarnikhil80@gmail.com"))
+                            .putExtra(android.content.Intent.EXTRA_SUBJECT, "Ollie Android feedback")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, message.trim())
+                        runCatching { context.startActivity(email) }.onFailure {
+                            result = "No mail app found. You can email raikwarnikhil80@gmail.com."
+                        }
+                    }) { Text("Review in my email app") }
+                }
             }
         }, confirmButton = {
             TextButton(enabled = !busy && (sent || message.trim().length >= 5), onClick = {
@@ -134,11 +148,11 @@ internal fun FeedbackDialog(onClose: () -> Unit) {
                     BackendClient.feedback(BuildConfig.OLLIE_BACKEND_BASE_URL, message.trim(), submission) { response ->
                         busy = false
                         sent = response.getOrNull()?.optBoolean("accepted") == true
-                        result = when {
-                            sent -> "Your feedback is queued for delivery."
-                            response.exceptionOrNull()?.message?.contains("429") == true -> "Too many messages. Try again later."
-                            else -> "Couldn’t confirm delivery. Please try again later."
-                        }
+                        val error = response.exceptionOrNull() as? BackendClient.BackendHttpException
+                        offerEmail = !sent && error?.status !in listOf(422, 429)
+                        result = if (sent) "Your feedback is queued for delivery."
+                            else FeedbackStatus.explain(error?.status, error?.detail)
+
                     }
                 }
             }) { Text(if (sent) "Done" else if (busy) "Sending…" else "Send feedback") }

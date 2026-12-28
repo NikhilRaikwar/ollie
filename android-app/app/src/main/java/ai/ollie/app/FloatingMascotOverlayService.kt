@@ -98,32 +98,28 @@ class FloatingMascotOverlayService : Service() {
 
     private var contactSheet: android.app.AlertDialog? = null
     private var callPauseUntil = 0L
-    private var wakeInProgress = false
-    private var wakePaused = false
+    @Volatile private var wakePaused = false
+    private var replySerial = 0L
+    private var awaitingAudio = false
+    private val voicePrefs by lazy { getSharedPreferences("ollie_preferences", MODE_PRIVATE) }
+    private fun followWithoutName() = WakeGate.followWithoutName(
+        voicePrefs.getBoolean("wake", false), voicePrefs.getBoolean("follow", false)
+    )
+    private fun mediaPlaying() = runCatching {
+        getSystemService(android.media.AudioManager::class.java).isMusicActive
+    }.getOrDefault(true)
+
     private val wakeListener by lazy {
         WakeListener(this, allowed = {
-            val prefs = getSharedPreferences("ollie_preferences", MODE_PRIVATE)
-            !wakePaused && prefs.getBoolean("wake", false) &&
-                prefs.getBoolean("follow", false) &&
-                voiceCapture == null && !voiceTurnActive && confirmationView == null && contactSheet == null &&
-                pendingAction == null && (wakeInProgress || now() >= micLockedUntil) &&
-                (!speaking || !Regex("(?i)ollie|olly|ओली|ऑली|ओल्ली").containsMatchIn(lastSpoken)) &&
-                safeMic(true)
-        }, interrupt = {
-            wakeInProgress = true
-            if (guidedNext != null) stopAudio()
-            else if (taskBusy || speaking || streamPlayback != null) cancelCurrentTask(clearContext = false, log = false)
+            isRunning && !wakePaused && voicePrefs.getBoolean("wake", false) &&
+                confirmationView == null && contactSheet == null && pendingAction == null &&
+                WakeGate.mayWake(taskBusy && guidedNext == null, speaking || streamPlayback != null ||
+                    audioPlayer != null || awaitingAudio, voiceCapture != null || voiceTurnActive,
+                    mediaPlaying(), now(), micLockedUntil) && safeMic(true)
+        }, strict = { voicePrefs.getBoolean("strict_wake", true) }, wake = { command ->
             taskCancelled = false
-            setState("Listening…")
-        }, wake = { command ->
-            wakeInProgress = false
-            if (safeMic(true)) {
-                if (command.isNullOrBlank()) startRecording()
-                else beginTranscript(command, "unknown")
-            } else setState("Ready")
-        }, abandoned = {
-            wakeInProgress = false
-            if (!taskBusy && !voiceTurnActive && !speaking) setState("Ready")
+            if (command.isBlank()) startRecording(auto = true, named = true)
+            else beginTranscript(command, "unknown")
         }, unavailable = {
             android.widget.Toast.makeText(this, "Offline wake unavailable. Tap Ollie to talk.", android.widget.Toast.LENGTH_LONG).show()
         })
@@ -380,19 +376,19 @@ class FloatingMascotOverlayService : Service() {
     }.getOrDefault(false)
 
     private fun afterSpeech(generation: Long) {
-        if (taskCancelled || generation != taskGeneration || confirmationView != null || contactSheet != null || wakeInProgress ||
+        micLockedUntil = maxOf(micLockedUntil, now() + 650)
+        if (taskCancelled || generation != taskGeneration || confirmationView != null || contactSheet != null ||
             (taskBusy && guidedNext == null)) return
         val app = OllieAccessibilityService.current()?.liveScreen()?.pkg.orEmpty()
         if (Shield.active || taskCancelled || generation != taskGeneration) return
         conversation.remember(currentGoal, lastSpoken, app)
         setState("Ready")
-        if (!getSharedPreferences("ollie_preferences", MODE_PRIVATE).getBoolean("follow", false)) return
-        micLockedUntil = now() + 400
+        if (!followWithoutName() || mediaPlaying()) return
         follow.finished(now())
         handler.postDelayed({
-            if (generation == taskGeneration && !taskCancelled && !wakeInProgress && !wakePaused && !speaking && streamPlayback == null &&
-                voiceCapture == null && follow.listening(now(), safeMic(true))) startRecording(true)
-        }, 400)
+            if (generation == taskGeneration && !taskCancelled && !wakePaused && !speaking && streamPlayback == null &&
+                voiceCapture == null && follow.listening(now(), safeMic(true)) && !mediaPlaying()) startRecording(true)
+        }, 650)
     }
 
     private fun onBubbleTap() {
@@ -403,19 +399,20 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         if (voiceTurnActive) { voiceCapture?.finish(); return }
-        wakeInProgress = false
         wakeListener.stop()
-        if (taskBusy || speaking || streamPlayback != null || pendingAction != null || contactSheet != null) cancelCurrentTask(clearContext = false, log = false)
+        if (taskBusy || speaking || awaitingAudio || streamPlayback != null || pendingAction != null || contactSheet != null) cancelCurrentTask(clearContext = false, log = false)
         wakePaused = false
         startRecording()
     }
 
-    private fun startRecording(auto: Boolean = false) {
-        if (auto && (wakePaused || !getSharedPreferences("ollie_preferences", MODE_PRIVATE).getBoolean("follow", false))) return
+    private fun startRecording(auto: Boolean = false, named: Boolean = false) {
+        fun permitted() = !auto || (!wakePaused && !mediaPlaying() &&
+            (if (named) voicePrefs.getBoolean("wake", false) else followWithoutName()))
+        if (!permitted() || speaking || streamPlayback != null || awaitingAudio) return
         if (!safeMic(auto)) { setState("Unlock your phone and finish any call first"); return }
         if (micLockedUntil > now()) {
             val id = taskGeneration
-            handler.postDelayed({ if (id == taskGeneration && voiceCapture == null && !wakePaused && isRunning) startRecording(auto) }, 400)
+            handler.postDelayed({ if (id == taskGeneration && voiceCapture == null && !wakePaused && isRunning) startRecording(auto, named) }, (micLockedUntil - now()).coerceAtLeast(1))
             return
         }
         if (!auto) {
@@ -505,11 +502,9 @@ class FloatingMascotOverlayService : Service() {
                 if (auto) { setState("Ready") } else setState("No speech detected")
             }
         }
-        wakeInProgress = false
         wakeListener.stop()
-        val prefs = getSharedPreferences("ollie_preferences", MODE_PRIVATE)
         val capture = VoiceCapture(baseUrl, id, listener, auto) {
-            (!auto || prefs.getBoolean("follow", false)) && safeMic(auto)
+            permitted() && safeMic(auto)
         }
         session = capture
         voiceCapture = capture
@@ -1623,7 +1618,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun readScreen() {
-        if (taskBusy || speaking || recorder != null) return
+        if (taskBusy || speaking || awaitingAudio || voiceCapture != null || streamPlayback != null || recorder != null) return
         taskCancelled = false
         val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow()
         if (snapshot == null) {
@@ -1632,13 +1627,14 @@ class FloatingMascotOverlayService : Service() {
         }
         setTaskBusy(true)
         setState("Reading…")
+        val generation = taskGeneration
         val nodes = snapshot.optJSONArray("nodes") ?: JSONArray()
         BackendClient.plan(baseUrl, "Read this screen aloud in simple language. Do not tap or change anything.", currentLanguage, snapshot.optString("package"), nodes, JSONArray()) { result ->
+            if (taskCancelled || generation != taskGeneration) return@plan
             result.onSuccess { plan ->
-                if (taskCancelled) return@onSuccess
                 val message = plan.optString("spoken_reply", "I can’t summarize this screen yet.")
                 BackendClient.synthesize(baseUrl, message, currentLanguage.takeUnless { it == "unknown" } ?: "hi-IN") { audio ->
-                    if (!taskCancelled) {
+                    if (!taskCancelled && generation == taskGeneration) {
                         setTaskBusy(false)
                         audio.onSuccess { playWav(it); setState("Speaking…") }.onFailure { setState("Could not speak") }
                     }
@@ -1726,6 +1722,8 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         stopAudio()
+        val serial = replySerial
+        prepareSpeech()
         lastSpoken = text.trim()
         var session: VoicePlayback? = null
         val playback = VoicePlayback(baseUrl, text, currentLanguage,
@@ -1740,8 +1738,10 @@ class FloatingMascotOverlayService : Service() {
                     streamPlayback = null
                     speaking = false
                     if (!played) {
+                        awaitingAudio = true
                         BackendClient.synthesize(baseUrl, text, currentLanguage) { result ->
-                            if (!taskCancelled && generation == taskGeneration && lastSpoken == text.trim()) {
+                            if (!taskCancelled && serial == replySerial && generation == taskGeneration && lastSpoken == text.trim()) {
+                                awaitingAudio = false
                                 result.onSuccess { playWav(it) }.onFailure { afterSpeech(generation) }
                             }
                         }
@@ -1760,8 +1760,19 @@ class FloatingMascotOverlayService : Service() {
         playWav(bytes)
     }
 
+    private fun prepareSpeech() {
+        follow.clear()
+        voiceCapture?.stop()
+        voiceCapture = null
+        voiceTurnActive = false
+        wakeListener.stop()
+        if (!wakePaused) wakeListener.start()
+    }
+
     private fun playWav(bytes: ByteArray) {
+        if (Shield.active || taskCancelled) return
         stopAudio()
+        prepareSpeech()
         runCatching {
             val file = File(cacheDir, "ollie-reply.wav").apply { writeBytes(bytes) }
             val generation = taskGeneration
@@ -1801,6 +1812,8 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun stopAudio() {
+        replySerial++
+        awaitingAudio = false
         streamPlayback?.stop(); streamPlayback = null
         if (speaking) micLockedUntil = android.os.SystemClock.elapsedRealtime() + 400
         runCatching { audioPlayer?.stop() }

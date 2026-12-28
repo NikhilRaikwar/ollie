@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -64,6 +65,11 @@ internal class VoiceCapture(
         moreSpeech()
         if (text.isBlank()) { emitFallback(); return }
         if (!allowed()) { stop(); listener.unavailable(); return }
+        if (followUp && !synchronized(lock) { heardSpeech }) {
+            stop()
+            listener.unavailable()
+            return
+        }
         val previous = prefix
         val joined = VoiceShortcuts.join(previous, text)
         if (previous.isEmpty() && !finishing.get() && VoiceShortcuts.mayContinue(text)) {
@@ -83,6 +89,8 @@ internal class VoiceCapture(
         }
     }
     private var echo: AcousticEchoCanceler? = null
+    private var suppression: NoiseSuppressor? = null
+    private val activity = SpeechActivity()
 
     fun start(): Boolean {
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -96,6 +104,10 @@ internal class VoiceCapture(
         if (AcousticEchoCanceler.isAvailable()) {
             echo = runCatching { AcousticEchoCanceler.create(audio.audioSessionId)?.apply { enabled = true } }.getOrNull()
         }
+        suppression = runCatching {
+            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(audio.audioSessionId)?.apply { enabled = true }
+            else null
+        }.getOrNull()
         if (!runCatching { audio.startRecording(); true }.getOrDefault(false)) { releaseAudio(); return false }
         running.set(true)
         streaming = true
@@ -183,7 +195,8 @@ internal class VoiceCapture(
                 var localStart = false
                 var localEnd = false
                 synchronized(lock) {
-                    val voiced = sqrt(energy / count) > 450
+                    val rms = sqrt(energy / count)
+                    val voiced = if (followUp) activity.voiced(rms, count * 1000 / 16000) else rms > 450
                     // Keep a short pre-roll without filling the fallback buffer during silence.
                     if (!heardSpeech && !voiced && pcm.size() >= 16000) pcm.reset()
                     if (pcm.size() < 16000 * 2 * 20) pcm.write(data)
@@ -239,6 +252,7 @@ internal class VoiceCapture(
     }
 
     private fun releaseAudio() {
+        runCatching { suppression?.release() }; suppression = null
         runCatching { echo?.release() }; echo = null
         runCatching { recorder?.release() }; recorder = null
     }

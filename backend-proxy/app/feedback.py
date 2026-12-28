@@ -1,4 +1,5 @@
 """User-submitted feedback only. The client cannot choose mail headers or recipients."""
+import logging
 import os
 from uuid import UUID
 
@@ -41,6 +42,15 @@ async def submit_feedback(feedback: Feedback, request: Request):
             payload = response.json()
             if not isinstance(payload, dict) or not payload.get("id"):
                 raise ValueError()
+    except httpx.HTTPStatusError as exc:
+        # Log only the provider status, never feedback content, recipient, headers or body.
+        status = exc.response.status_code
+        logging.getLogger(__name__).warning("Feedback email provider HTTP %d", status)
+        if status == 429:
+            raise HTTPException(429, "Please wait before sending more feedback.") from None
+        if 400 <= status < 500:
+            raise HTTPException(502, "Email provider declined feedback.") from None
+        raise HTTPException(502, "Could not confirm feedback delivery.") from None
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, "Could not confirm feedback delivery.") from None
     return {"accepted": True}

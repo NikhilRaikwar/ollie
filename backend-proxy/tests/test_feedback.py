@@ -53,3 +53,17 @@ def test_failed_provider_does_not_claim_success(mail):
     post.side_effect = httpx.TimeoutException("provider error")
     response = client.post("/api/feedback", json=body)
     assert response.status_code == 502 and "provider error" not in response.text
+
+
+@pytest.mark.parametrize("provider_status, expected", [(403, 502), (429, 429), (500, 502)])
+def test_provider_failure_is_redacted(mail, caplog, provider_status, expected):
+    client, post, body = mail
+    post.return_value = httpx.Response(provider_status, text="private response",
+                                       request=httpx.Request("POST", "https://example.org"))
+    result = client.post("/api/feedback", json=body)
+    assert result.status_code == expected
+    assert "private response" not in result.text + caplog.text
+    assert body["message"] not in caplog.text
+    assert f"provider HTTP {provider_status}" in caplog.text
+    if provider_status == 403:
+        assert result.json()["detail"] == "Email provider declined feedback."

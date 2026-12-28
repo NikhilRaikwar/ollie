@@ -30,8 +30,14 @@ internal object PlatformSettings {
     suspend fun open(context: Context, access: OllieAccessibilityService, page: SettingsPage, current: () -> Boolean): Boolean {
         val intent = Intent(action(page)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pkg = intent.resolveActivity(context.packageManager)?.packageName ?: return false
-        val before = ScreenIndex.signature(access.snapshotActiveWindow())
-        if (!current() || !runCatching { context.startActivity(intent); true }.getOrDefault(false)) return false
+        val snapshotBefore = access.snapshotActiveWindow()
+        val ui = ScreenIndex.context(snapshotBefore)
+        if (!current() || ui.chooser) return false
+        if (ui.matchesLaunch(pkg) && (snapshotBefore.optString("activity").contains(page.name + "Settings", true) ||
+                ui.title.equals(page.name, true) ||
+                (page == SettingsPage.WIFI && ui.title.equals("Wi-Fi", true)))) return true
+        val before = ScreenIndex.signature(snapshotBefore)
+        if (!current() || !access.mayAct() || !runCatching { context.startActivity(intent); true }.getOrDefault(false)) return false
         return access.awaitScreen(10000) {
             if (!current()) return@awaitScreen false
             val snapshot = access.snapshotActiveWindow()

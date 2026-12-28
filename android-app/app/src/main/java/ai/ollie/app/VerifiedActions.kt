@@ -46,33 +46,13 @@ internal suspend fun OllieAccessibilityService.verifyAction(
         fun matches() = requeryTarget(id, old, editable = true)?.let {
             NodeMatching.verifiedType(input, it.text?.toString().orEmpty())
         } == true
-        var typed = awaitScreen(1500) { matches() }
-        if (!typed) {
-            val field = requeryTarget(id, old, editable = true) ?: return false
-            val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            val previous = runCatching { clipboard.primaryClip }.getOrNull()
-            try {
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Ollie", input))
-                field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, android.os.Bundle().apply {
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, field.text?.length ?: 0)
-                })
-                field.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                typed = awaitScreen(1500) { matches() }
-            } finally {
-                if (runCatching { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == input }.getOrDefault(false)) {
-                    if (previous != null) runCatching { clipboard.setPrimaryClip(previous) }
-                    else if (Build.VERSION.SDK_INT >= 28) runCatching { clipboard.clearPrimaryClip() }
-                }
-            }
-        }
-        if (!typed) return false
+        if (!awaitScreen(1800) { matches() }) return false
         if (plan.optBoolean("submit_search") && Build.VERSION.SDK_INT >= 30) {
             val context = listOfNotNull(old?.resourceId, old?.hint, old?.description).joinToString(" ")
             if (!context.contains("search", true)) return false
             val field = requeryTarget(id, old, editable = true) ?: return false
             val previousSearch = ScreenIndex.signature(snapshotActiveWindow())
-            if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
+            if (!mayAct() || field.protectedControl() || !field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
             return awaitScreen(6000) { ScreenIndex.signature(snapshotActiveWindow()) != previousSearch }
         }
         return true
@@ -88,14 +68,18 @@ internal suspend fun OllieAccessibilityService.verifyAction(
         val current = snapshotActiveWindow()
         current.optString("package").isNotBlank() && ScreenIndex.signature(current) != previous
     }
-    if (!verified) return false
-    if (action == "type" && plan.optBoolean("submit_search") && id != null && Build.VERSION.SDK_INT >= 30) {
-        val field = requeryTarget(id, old, editable = true) ?: return false
-        val previousSearch = ScreenIndex.signature(snapshotActiveWindow())
-        if (!field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
-        return awaitScreen(6000) { ScreenIndex.signature(snapshotActiveWindow()) != previousSearch }
+    return verified
+}
+
+internal suspend fun OllieAccessibilityService.writeDraft(target: DraftTarget, value: String): Boolean {
+    val id = target.match(liveScreen())?.id ?: return false
+    val field = liveTarget(id) ?: return false
+    if (!field.isEditable || field.protectedControl() || Shield.active) return false
+    val args = android.os.Bundle().apply {
+        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
     }
-    return true
+    if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+    return awaitScreen(1800) { target.match(liveScreen(), value) != null }
 }
 
 /** Rebind to the fresh accessibility tree when Android replaces nodes after a UI transition. */
@@ -106,7 +90,9 @@ internal fun OllieAccessibilityService.requeryTarget(
 ): AccessibilityNodeInfo? {
     liveTarget(id, afterAction = true)?.takeIf { it.isVisibleToUser && it.isEnabled }?.let { return it }
     val prior = previous ?: recordedTarget(id) ?: return null
-    val current = ScreenIndex.indexed(snapshotActiveWindow())
+    val snapshot = snapshotActiveWindow()
+    if (!sameWindow(id, snapshot)) return null
+    val current = ScreenIndex.indexed(snapshot)
     val labels = prior.labels + prior.resourceId.substringAfterLast('/').takeIf { it.isNotBlank() }.orEmpty()
     for (label in labels.distinct().filter { it.isNotBlank() }) {
         val rebound = NodeMatching.resolve(current, null, label, editable) ?: continue
@@ -130,6 +116,6 @@ internal suspend fun OllieAccessibilityService.lowerBrightness(): Boolean {
     }
     if (!slider.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args)) return false
     return awaitScreen(1800) {
-        slider.refresh() && (slider.rangeInfo?.current ?: range.current) < range.current
+        mayAct() && slider.refresh() && (slider.rangeInfo?.current ?: range.current) < range.current
     }
 }

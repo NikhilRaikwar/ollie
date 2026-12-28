@@ -54,9 +54,14 @@ internal class UniversalWifiTask(
         if (state() == desired) return true
         val intent = Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(context.packageManager) == null) return false
-        stage("Opening Wi-Fi settings…")
-        if (runCatching { context.startActivity(intent); true }.getOrDefault(false).not()) return false
         val settingsPackage = intent.resolveActivity(context.packageManager)?.packageName ?: return false
+        val active = access.snapshotActiveWindow()
+        val ui = ScreenIndex.context(active)
+        if (!access.mayAct() || ui.chooser) return false
+        if (!ui.matchesLaunch(settingsPackage) || WifiSelection.select(ScreenIndex.indexed(active)) == null) {
+            stage("Opening Wi-Fi settings…")
+            if (!runCatching { context.startActivity(intent); true }.getOrDefault(false)) return false
+        }
         var target: IndexedNode? = null
         val ready = access.awaitScreen(10000) {
             if (!current()) return@awaitScreen false
@@ -97,8 +102,13 @@ internal class UniversalBluetoothTask(
         if (!current()) return false
         val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val settingsPackage = intent.resolveActivity(context.packageManager)?.packageName ?: return false
-        stage("Opening Bluetooth settings…")
-        if (!runCatching { context.startActivity(intent); true }.getOrDefault(false)) return false
+        val active = access.snapshotActiveWindow()
+        val ui = ScreenIndex.context(active)
+        if (!access.mayAct() || ui.chooser) return false
+        if (!ui.matchesLaunch(settingsPackage) || BluetoothSelection.select(ScreenIndex.indexed(active)) == null) {
+            stage("Opening Bluetooth settings…")
+            if (!runCatching { context.startActivity(intent); true }.getOrDefault(false)) return false
+        }
         var target: IndexedNode? = null
         val ready = access.awaitScreen(10000) {
             if (!current()) return@awaitScreen false

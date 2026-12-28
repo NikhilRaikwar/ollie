@@ -28,6 +28,7 @@ internal class AppResolution(private val context: Context) {
         if (name.contains('.') && name == dialerPackage) return name
         val normalized = name.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
         if (normalized.isEmpty()) return null
+        if (normalized in setOf("brave", "brave browser") && apps.any { it.packageName == "com.brave.browser" }) return "com.brave.browser"
         return apps.filter { it.label.lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ") == normalized }
             .singleOrNull()?.packageName
     }

@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal class TaskCoordinator {
     private val generationId = AtomicLong(0)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var task: Job? = null
     private var observer: Job? = null
     val generation: Long get() = generationId.get()

@@ -14,7 +14,7 @@ internal object CallIntentRouter {
             "કૉલ\\s*કરો|কল\\s*কর|ਕਾਲ\\s*ਕਰ|କଲ୍\\s*କର",
     )
     private val channelAliases = mapOf(
-        CallChannel.WHATSAPP to listOf("whatsapp", "what's app", "whats app", "watsapp"),
+        CallChannel.WHATSAPP to listOf("whatsapp", "what's app", "whats app", "watsapp", "व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप"),
         CallChannel.TELEGRAM to listOf("telegram", "telegram x"),
         CallChannel.INSTAGRAM to listOf("instagram", "insta"),
         CallChannel.PHONE to listOf("phone", "dialer", "regular call", "normal call", "mobile call", "sim call"),

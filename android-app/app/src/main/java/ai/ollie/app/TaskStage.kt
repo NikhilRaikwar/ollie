@@ -72,6 +72,12 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
         visibility = View.GONE
     }
 
+    fun explain(reason: String) {
+        title.text = reason
+        title.maxLines = 3
+        transcript = ""
+    }
+
     fun show(stage: TaskStage) {
         title.text = stage.label
         wave.listening = stage == TaskStage.LISTENING || stage == TaskStage.FOLLOW_UP

@@ -59,6 +59,7 @@ internal class UniversalEmailDraft(
     private val current: () -> Boolean,
     private val beforeAction: suspend (android.graphics.Rect, String) -> Boolean = { _, _ -> true },
     private val stage: (String) -> Unit,
+    private val awaitEmail: suspend (String?, (org.json.JSONObject) -> Boolean) -> Boolean,
 ) {
     private fun nodes() = ScreenIndex.indexed(access.snapshotActiveWindow())
     private suspend fun waitFor(timeout: Long, predicate: () -> Boolean): Boolean {
@@ -145,14 +146,13 @@ internal class UniversalEmailDraft(
         goal.slots["subject"]?.let { intent.putExtra(Intent.EXTRA_SUBJECT, it) }
         goal.slots["body"]?.let { intent.putExtra(Intent.EXTRA_TEXT, it) }
         val previousScreen = ScreenIndex.signature(access.snapshotActiveWindow())
-        if (!goal.takeStep() || !current()) return DraftResult.Blocked("Task stopped.")
+        if (!goal.takeStep() || !current() || !access.mayAct()) return DraftResult.Blocked("Task stopped.")
         stage("Opening email draft…")
         val launch = if (selected == null) Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else intent
         if (!runCatching { context.startActivity(launch); true }.getOrDefault(false)) return DraftResult.Blocked("Could not open the email app.")
         var foreground: String? = null
-        if (!waitFor(15000) {
-            foreground = access.snapshotActiveWindow().optString("package").takeIf { it in handlers && (selected == null || it == selected) }
-            val snapshot = access.snapshotActiveWindow()
+        if (!awaitEmail(selected) { snapshot ->
+            foreground = snapshot.optString("package").takeIf { it in handlers && (selected == null || it == selected) }
             foreground != null && ScreenIndex.signature(snapshot) != previousScreen &&
                 (DraftFields.select(ScreenIndex.indexed(snapshot), DraftField.RECIPIENT) != null ||
                  DraftFields.recipientVisible(ScreenIndex.indexed(snapshot), email ?: raw))

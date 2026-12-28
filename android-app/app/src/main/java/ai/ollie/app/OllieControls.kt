@@ -1,0 +1,146 @@
+package ai.ollie.app
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import java.util.UUID
+
+@Composable
+internal fun LanguagePicker(selected: String, onPick: (String) -> Unit, onClose: () -> Unit) {
+    AlertDialog(onDismissRequest = onClose, title = { Text("Reply language") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Choose a language for voice replies and scans. Auto-detect follows your speech.")
+                VoiceOptions.languages.forEach { (code, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(code); onClose() }.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected == code, onClick = null)
+                        Text(label, Modifier.padding(start = 12.dp))
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
+}
+
+@Composable
+internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: () -> Unit, running: Boolean,
+                          revision: Int, onChange: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = context.getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
+    val supported = remember { Build.VERSION.SDK_INT >= 31 &&
+        runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false) }
+    fun granted(name: String) = ContextCompat.checkSelfPermission(context, name) == PackageManager.PERMISSION_GRANTED
+    @Suppress("UNUSED_VARIABLE") val refresh = revision
+    val enabled = prefs.getBoolean("follow", false) && prefs.getBoolean("wake", false) && supported &&
+        granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.RECORD_AUDIO)
+    var explain by remember { mutableStateOf(false) }
+    var denied by remember { mutableStateOf(false) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        denied = !granted(Manifest.permission.READ_PHONE_STATE) || !granted(Manifest.permission.RECORD_AUDIO)
+        if (!denied) {
+            prefs.edit().putBoolean("follow", true).putBoolean("wake", true).apply()
+            onChange()
+            onWake()
+        }
+    }
+    Surface(color = Color.White, shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = pickLanguage),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Language, null, tint = DeepBlue)
+                Text("Reply language", Modifier.padding(start = 12.dp).weight(1f), color = Ink)
+                Text(VoiceOptions.languages[language] ?: "Auto-detect", color = DeepBlue, fontSize = 14.sp)
+                Icon(Icons.Default.ExpandMore, null, tint = DeepBlue)
+            }
+            HorizontalDivider(color = CardBorder)
+            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = DeepBlue)
+                Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
+                    Text("Say “Ollie”", color = Ink)
+                    Text(when {
+                        !supported -> "Offline voice unavailable. Tap the bubble."
+                        denied -> "Allow microphone and phone access."
+                        enabled && !running -> "Wake Ollie once to start"
+                        enabled -> "Hands-free while awake"
+                        else -> "Talk without tapping"
+                    }, color = Muted, fontSize = 12.sp)
+                }
+                Switch(checked = enabled, enabled = supported, onCheckedChange = {
+                    if (it) explain = true
+                    else {
+                        prefs.edit().putBoolean("wake", false).apply()
+                        onChange()
+                    }
+                })
+            }
+        }
+    }
+    if (explain) AlertDialog(onDismissRequest = { explain = false },
+        title = { Text("Say “Ollie” to start") },
+        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. The mic stays ready for 8 seconds after replies. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
+        confirmButton = { TextButton(onClick = {
+            explain = false
+            permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE))
+        }) { Text("Enable & wake") } },
+        dismissButton = { TextButton(onClick = { explain = false }) { Text("Not now") } })
+}
+
+@Composable
+internal fun FeedbackDialog(onClose: () -> Unit) {
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf(false) }
+    val submission = remember(message) { UUID.randomUUID().toString() }
+    AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(if (sent) "Thanks for helping!" else "Send feedback") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!sent) {
+                    Text("Your message goes to the developer by email via Resend. Leave out passwords, PINs and personal details.")
+                    OutlinedTextField(value = message, onValueChange = { message = it.take(1500); result = null },
+                        enabled = !busy, minLines = 4, maxLines = 7, modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("What worked? What went wrong?") },
+                        supportingText = { Text(message.length.toString() + " / 1500") })
+                }
+                result?.let { Text(it) }
+            }
+        }, confirmButton = {
+            TextButton(enabled = !busy && (sent || message.trim().length >= 5), onClick = {
+                if (sent) onClose()
+                else {
+                    busy = true
+                    BackendClient.feedback(BuildConfig.OLLIE_BACKEND_BASE_URL, message.trim(), submission) { response ->
+                        busy = false
+                        sent = response.getOrNull()?.optBoolean("accepted") == true
+                        result = when {
+                            sent -> "Your feedback is queued for delivery."
+                            response.exceptionOrNull()?.message?.contains("429") == true -> "Too many messages. Try again later."
+                            else -> "Couldn’t confirm delivery. Please try again later."
+                        }
+                    }
+                }
+            }) { Text(if (sent) "Done" else if (busy) "Sending…" else "Send feedback") }
+        }, dismissButton = { if (!sent) TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } })
+}

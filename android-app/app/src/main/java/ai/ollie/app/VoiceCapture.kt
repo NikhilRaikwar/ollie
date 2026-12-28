@@ -49,7 +49,39 @@ internal class VoiceCapture(
     private val pcm = ByteArrayOutputStream()
     private var heardSpeech = false
     private var quietMs = 0
-    private var hadFinal = false
+    @Volatile private var hadFinal = false
+    // Accessed only on the main looper. Keep PCM intact until a complete turn is delivered.
+    private var prefix = ""
+    private var delayedFinal: Runnable? = null
+
+    private fun moreSpeech() {
+        delayedFinal?.let(main::removeCallbacks)
+        delayedFinal = null
+    }
+
+    private fun acceptSegment(text: String, language: String) {
+        if (!running.get()) return
+        moreSpeech()
+        if (text.isBlank()) { emitFallback(); return }
+        if (!allowed()) { stop(); listener.unavailable(); return }
+        val previous = prefix
+        val joined = VoiceShortcuts.join(previous, text)
+        if (previous.isEmpty() && !finishing.get() && VoiceShortcuts.mayContinue(text)) {
+            prefix = joined
+            listener.partial(joined)
+            val commit = Runnable {
+                if (!running.get()) return@Runnable
+                if (!allowed()) { stop(); listener.unavailable(); return@Runnable }
+                // New audio may arrive before the relay's next speech_start notification.
+                if (!finishing.get() && synchronized(lock) { heardSpeech && quietMs < 300 }) return@Runnable
+                listener.final(joined, language)
+            }
+            delayedFinal = commit
+            main.postDelayed(commit, 520)
+        } else {
+            listener.final(joined, language)
+        }
+    }
     private var echo: AcousticEchoCanceler? = null
 
     fun start(): Boolean {
@@ -91,15 +123,18 @@ internal class VoiceCapture(
                         }
                         main.post { if (running.get()) listener.streamStatus(connected) }
                     }
-                    "speech_start" -> main.post { if (running.get()) listener.speechStarted() }
-                    "partial" -> main.post { if (running.get()) listener.partial(event.optString("text")) }
-                    "final" -> {
-                        synchronized(lock) { pcm.reset(); heardSpeech = false; quietMs = 0; hadFinal = true }
-                        val finishingNow = finishing.get()
-                        main.post {
-                            if (running.get()) listener.final(event.optString("text"), event.optString("language", "unknown"))
-                            if (finishingNow) stop()
+                    "speech_start" -> main.post {
+                        if (running.get()) { moreSpeech(); listener.speechStarted() }
+                    }
+                    "partial" -> main.post {
+                        if (running.get()) {
+                            moreSpeech()
+                            listener.partial(VoiceShortcuts.join(prefix, event.optString("text")))
                         }
+                    }
+                    "final" -> {
+                        hadFinal = true
+                        main.post { acceptSegment(event.optString("text"), event.optString("language", "unknown")) }
                     }
                     "error" -> useFallbackStream(webSocket)
                 }
@@ -161,9 +196,9 @@ internal class VoiceCapture(
                         if (!heardSpeech) { heardSpeech = true; localStart = true }
                         quietMs = 0
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
-                    if (heardSpeech && (quietMs >= 800 || pcm.size() >= 16000 * 2 * 20)) localEnd = true
+                    if (heardSpeech && (quietMs >= 1250 || pcm.size() >= 16000 * 2 * 20)) localEnd = true
                 }
-                if (streaming && (localEnd && pcm.size() >= 640000 || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
+                if (streaming && ((localEnd && quietMs >= 1300) || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
                 if (!streaming) {
                     if (localStart) main.post { if (running.get()) listener.speechStarted() }
                     if (localEnd) { emitFallback(); break }
@@ -196,6 +231,7 @@ internal class VoiceCapture(
     }
 
     fun stop() {
+        moreSpeech()
         running.set(false)
         socket?.close(1000, "finished")
         socket = null

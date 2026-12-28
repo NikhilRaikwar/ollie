@@ -44,6 +44,13 @@ internal object LocalIntentRouter {
         }
     }
 
+    fun appName(app: String): String = when (app.trim().lowercase(Locale.ROOT)) {
+            "brave browser", "brave", "ब्रेव ब्राउज़र", "ब्रेव ब्राउजर", "ब्रेव" -> "Brave"
+            "yt", "you tube", "यूट्यूब", "यू ट्यूब" -> "YouTube"
+            "whats app", "व्हाट्सएप", "व्हाट्सऐप" -> "WhatsApp"
+            else -> app.trim()
+        }
+
     fun route(text: String): JSONObject? {
         val cleaned = UniversalCommands.normalizeNoisy(text).trim().trimEnd('.', '!', '?')
         val lower = cleaned.lowercase(Locale.ROOT)
@@ -57,8 +64,10 @@ internal object LocalIntentRouter {
         if (UniversalCommands.wifiDesired(cleaned) != null || UniversalCommands.bluetoothDesired(cleaned) != null) return null
         if (Regex("(?i)\\b(?:wifi|wi-fi|bluetooth|settings?|setting)\\b|वाई-?फाई|ब्लूटूथ|सेटिंग|வைஃபை|விவைபை|வழங்க|వైఫై|బ్లూటూత్|సెట్టింగ్స్").containsMatchIn(cleaned)) return null
         if (cleaned.contains("@") || Regex("(?i)\\b(and|then|aur|phir|jaakar|jaake|search|find|play|type|draft|compose|mail|message|send)\\b|और|फिर|ढूंढ|चलाओ").containsMatchIn(cleaned)) return null
+        if (CallIntentRouter.channel(cleaned) != null || Regex("(?i)भेज|मैसेज|मेसेज|सर्च|बजाओ|लगाओ").containsMatchIn(cleaned)) return null
         val match = Regex("(?i)^(?:please\\s+)?(?:open|launch|start|kholo|khol do|khol de|खोलो|खोल दो)\\s+(.+)$|^(.+?)\\s+(?:kholo|khol do|khol de|open karo|खोलो|खोल दो)$").matchEntire(cleaned) ?: return null
         val app = match.groups[1]?.value ?: match.groups[2]?.value ?: return null
-        return action("open_app", "Opening $app").put("target_text", app.trim())
+        val target = appName(app)
+        return action("open_app", "Opening $target").put("target_text", target)
     }
 }

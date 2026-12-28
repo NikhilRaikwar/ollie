@@ -10,35 +10,59 @@ import java.util.concurrent.atomic.AtomicLong
 /** Snapshot IDs are temporary. A live node must still match its recorded identity. */
 internal class ScreenIndex {
     private data class Ref(val pkg: String, val window: Int, val path: List<Int>, val node: IndexedNode)
+    // Shared by all refs from a snapshot so a chat change invalidates even an identical composer.
+    private val destinations = object : LinkedHashMap<String, Pair<Int, String>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, String>>?) = size > 128
+    }
     private val sequence = AtomicLong()
     private val refs = object : LinkedHashMap<String, Ref>(1024, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Ref>?): Boolean = size > 6000
     }
 
+    fun clear() { refs.clear(); destinations.clear() }
+
+    fun sameWindow(id: String, screen: LiveScreen): Boolean {
+        val ref = refs[id] ?: return false
+        return ref.pkg == screen.pkg && !screen.chooser &&
+            destinations[id.substringBefore(':')] == (screen.window to screen.title)
+    }
+
     private fun describe(node: AccessibilityNodeInfo, id: String, parent: String): IndexedNode {
-        val privateField = node.isPassword || listOf("password", "otp", "pin").any { node.viewIdResourceName.orEmpty().contains(it, true) }
+        val privateField = node.protectedControl()
         return IndexedNode(
             id, node.viewIdResourceName.orEmpty(),
-            if (privateField) "" else node.text?.toString().orEmpty().take(2000),
+            if (privateField || node.isShowingHintText) "" else node.text?.toString().orEmpty().take(2000),
             if (privateField) "" else node.contentDescription?.toString().orEmpty().take(300),
             if (Build.VERSION.SDK_INT >= 26 && !privateField) node.hintText?.toString().orEmpty().take(300) else "",
-            node.className?.toString().orEmpty(), parent, node.isEditable && !privateField, node.isClickable,
+            node.className?.toString().orEmpty(), parent, node.isEditable && !privateField, node.isClickable && !privateField,
             node.isScrollable, node.isCheckable, if (node.isCheckable) node.isChecked else null,
             node.isFocused, node.isVisibleToUser, node.isEnabled,
         )
     }
 
     fun snapshot(root: AccessibilityNodeInfo?): JSONObject {
-        if (root == null) return JSONObject().put("package", "").put("nodes", JSONArray())
+        if (root == null || Shield.active || ScreenPolicy.banking(root.packageName?.toString().orEmpty())) return JSONObject().put("package", "").put("nodes", JSONArray())
         val pkg = root.packageName?.toString().orEmpty()
         val version = sequence.incrementAndGet()
         val nodes = JSONArray()
         var visited = 0
+        var privateScreen = false
         fun visit(node: AccessibilityNodeInfo, path: List<Int>, parent: String) {
             if (++visited > 1200 || nodes.length() >= 250 || path.size > 30) return
+            if (privateScreen) return
+            if (node.protectedControl()) {
+                if (node.isVisibleToUser && (node.isEditable || node.isPassword)) privateScreen = true
+                return
+            }
             val id = "s" + version + ":n" + visited
             val item = describe(node, id, parent)
-            val useful = item.labels.isNotEmpty() || item.editable || item.clickable || item.scrollable || item.checkable
+            if (item.visible && !item.editable && (ScreenPolicy.protectedLabel(item.text) ||
+                    ScreenPolicy.protectedLabel(item.description))) {
+                if (item.text.length <= 60 && (item.text.contains("enter", true) ||
+                        item.text.contains("verification code", true))) privateScreen = true
+                return
+            }
+            val useful = item.className.endsWith("ProgressBar") || item.labels.isNotEmpty() || item.editable || item.clickable || item.scrollable || item.checkable
             var childParent = parent
             if (useful && item.visible && item.enabled) {
                 refs[id] = Ref(pkg, root.windowId, path, item)
@@ -62,7 +86,14 @@ internal class ScreenIndex {
             }
         }
         visit(root, emptyList(), "")
-        return JSONObject().put("package", pkg).put("window", root.className?.toString().orEmpty()).put("nodes", nodes)
+        if (privateScreen) {
+            clear()
+            return snapshot(null)
+        }
+        val data = JSONObject().put("package", pkg).put("window_id", root.windowId)
+            .put("window", root.className?.toString().orEmpty()).put("nodes", nodes)
+        destinations["s$version"] = root.windowId to title(indexed(data))
+        return data
     }
 
     fun recorded(id: String): IndexedNode? = refs[id]?.node
@@ -73,6 +104,7 @@ internal class ScreenIndex {
         var current = root
         for (index in ref.path) current = current?.getChild(index) ?: return null
         val node = current ?: return null
+        if (node.protectedControl() || Shield.active) return null
         val fresh = describe(node, id, ref.node.parentId)
         val old = ref.node
         if (!fresh.visible || !fresh.enabled || fresh.className != old.className ||
@@ -104,6 +136,23 @@ internal class ScreenIndex {
     }
 
     companion object {
+        private val titleId = Regex("(?i)conversation_contact_name|conversation_title|thread_title|chat_title|action_bar_title|toolbar_title|user_name|contact_name|recipient_name|^title$")
+        private fun title(nodes: List<IndexedNode>) = nodes.firstOrNull {
+            !it.editable && it.text.isNotBlank() && titleId.containsMatchIn(it.resourceId.substringAfterLast('/'))
+        }?.text.orEmpty()
+
+        fun context(snapshot: JSONObject): LiveScreen {
+            val nodes = indexed(snapshot)
+            val pkg = snapshot.optString("package")
+            val window = snapshot.optString("activity") + " " + snapshot.optString("window")
+            val title = title(nodes)
+            return LiveScreen(pkg, snapshot.optInt("window_id", -1), title, snapshot.optBoolean("keyboard"),
+                window.contains("dialog", true) || snapshot.optBoolean("dialog"),
+                ScreenPolicy.chooser(pkg, window, nodes.flatMap { it.labels }),
+                nodes.filter { it.editable }, nodes.any { it.className.endsWith("ProgressBar") } &&
+                    nodes.none { it.editable || it.clickable })
+        }
+
         fun indexed(snapshot: JSONObject): List<IndexedNode> {
             val array = snapshot.optJSONArray("nodes") ?: return emptyList()
             return (0 until array.length()).mapNotNull { i ->

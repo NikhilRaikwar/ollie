@@ -32,6 +32,11 @@ object BackendClient {
         requestJson("GET", "$baseUrl/health")
     }
 
+    fun feedback(baseUrl: String, message: String, id: String, callback: (Result<JSONObject>) -> Unit) =
+        async(callback, retry = false) {
+            postJson("$baseUrl/api/feedback", JSONObject().put("message", message).put("submission_id", id))
+        }
+
     fun goal(baseUrl: String, goal: String, language: String, style: String, generation: Long,
              turns: JSONArray, requestedApp: String? = null, intentHint: String? = null,
              callback: (Result<JSONObject>) -> Unit) = async(callback) {
@@ -103,7 +108,7 @@ object BackendClient {
         languageCode: String,
         focus: String,
         callback: (Result<JSONObject>) -> Unit,
-    ) = async(callback) {
+    ) = async(callback, retry = false) {
         multipart(
             "$baseUrl/api/doc",
             fields = mapOf("language_code" to languageCode, "focus" to focus),
@@ -149,21 +154,28 @@ object BackendClient {
     }
 
     private fun execute(request: Request): ByteArray {
-        val call = http.newCall(request)
-        calls.add(call)
+        val document = request.url.encodedPath == "/api/doc"
+        val client = if (document) http.newBuilder().readTimeout(220, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS).build() else http
+        val call = client.newCall(request)
+        if (!document) calls.add(call)
         try {
             return call.execute().use { response ->
                 val bytes = response.body?.bytes() ?: ByteArray(0)
-                if (!response.isSuccessful) throw BackendHttpException(response.code)
+                if (!response.isSuccessful) {
+                    val detail = runCatching { JSONObject(bytes.toString(utf8)).optString("detail") }.getOrDefault("")
+                    throw BackendHttpException(response.code, detail.take(240))
+                }
                 bytes
             }
         } finally { calls.remove(call) }
     }
-    private class BackendHttpException(val status: Int) : IOException("Backend returned HTTP $status")
+    private class BackendHttpException(val status: Int, detail: String) : IOException("Backend returned HTTP $status: $detail")
 
     private fun <T> async(
         callback: (Result<T>) -> Unit,
         onRetry: () -> Unit = {},
+        retry: Boolean = true,
         work: () -> T,
     ) {
         executor.execute {
@@ -172,7 +184,7 @@ object BackendClient {
                     work()
                 } catch (error: Exception) {
                     val shouldRetry = error is SocketTimeoutException || (error is BackendHttpException && error.status in setOf(502, 503))
-                    if (!shouldRetry) throw error
+                    if (!retry || !shouldRetry) throw error
                     onRetry()
                     Thread.sleep(250)
                     work()

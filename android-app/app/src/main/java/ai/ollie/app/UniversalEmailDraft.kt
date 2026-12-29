@@ -36,6 +36,13 @@ internal object DraftFields {
         return ranked.filter { it.second == max }.map { it.first }.singleOrNull()
     }
 
+    fun complete(nodes: List<IndexedNode>, recipient: String, subject: String?, body: String?): Boolean {
+        if (!recipientVisible(nodes, recipient)) return false
+        return listOf(DraftField.SUBJECT to subject, DraftField.BODY to body).all { (role, expected) ->
+            expected.isNullOrBlank() || select(nodes, role)?.let { NodeMatching.verifiedType(expected, it.text) } == true
+        }
+    }
+
     fun recipientVisible(nodes: List<IndexedNode>, value: String): Boolean = nodes.any { node ->
         val context = (node.resourceId + " " + node.description + " " + node.hint).lowercase(Locale.ROOT)
         val acceptedField = node.editable && !node.focused && select(nodes, DraftField.RECIPIENT)?.id == node.id &&
@@ -176,6 +183,11 @@ internal class UniversalEmailDraft(
         for ((role, value) in listOf(DraftField.SUBJECT to goal.slots["subject"], DraftField.BODY to goal.slots["body"])) {
             if (!sameApp() || !fill(role, value.orEmpty())) return DraftResult.Blocked("Could not verify the draft field.")
         }
+        if (!waitFor(1800) {
+            val final = access.snapshotActiveWindow()
+            current() && final.optString("package") == pkg && DraftFields.complete(
+                ScreenIndex.indexed(final), recipient, goal.slots["subject"], goal.slots["body"])
+        }) return DraftResult.Blocked("Please check the recipient, subject and body in the draft.")
         return DraftResult.Complete
     }
 }

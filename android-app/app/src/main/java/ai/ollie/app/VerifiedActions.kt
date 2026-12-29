@@ -47,13 +47,24 @@ internal suspend fun OllieAccessibilityService.verifyAction(
             NodeMatching.verifiedType(input, it.text?.toString().orEmpty())
         } == true
         if (!awaitScreen(1800) { matches() }) return false
-        if (plan.optBoolean("submit_search") && Build.VERSION.SDK_INT >= 30) {
+        if (plan.optBoolean("submit_search")) {
             val context = listOfNotNull(old?.resourceId, old?.hint, old?.description).joinToString(" ")
-            if (!context.contains("search", true)) return false
-            val field = requeryTarget(id, old, editable = true) ?: return false
-            val previousSearch = ScreenIndex.signature(snapshotActiveWindow())
-            if (!mayAct() || field.protectedControl() || !field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return false
-            return awaitScreen(6000) { ScreenIndex.signature(snapshotActiveWindow()) != previousSearch }
+            if (!PlannerScreen.search.containsMatchIn(context)) return false
+            fun results(): Boolean {
+                val snapshot = snapshotActiveWindow()
+                if (snapshot.optString("package") != before?.optString("package")) return false
+                val key = input.substringBefore(" ").trim()
+                return key.isNotBlank() && ScreenIndex.indexed(snapshot).any { n ->
+                    !n.editable && n.labels.any { it.contains(key, true) && it.contains('.') }
+                }
+            }
+            if (awaitScreen(750) { results() }) return true
+            if (Build.VERSION.SDK_INT >= 30) {
+                val field = requeryTarget(id, old, editable = true) ?: return false
+                if (!mayAct() || field.protectedControl() || !field.isFocused || !matches()) return false
+                field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+            return awaitScreen(4500) { results() }
         }
         return true
     }

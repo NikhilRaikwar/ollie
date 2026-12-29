@@ -6,6 +6,7 @@ import org.json.JSONObject
 internal object PlannerScreen {
     private val code = Regex("""(?:\p{N}[ -]?){4,}""")
     private val chat = Regex("(?i)whatsapp|telegram|instagram|messag|messenger|signal|gmail|android.gm$")
+    val search = Regex("(?i)search|find|look for|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ")
     private val navigation = Regex("(?i)search|new chat|back|more options|compose|chat|message|to|subject|खोजें|शोधा|ಹುಡುಕಿ|തിരയുക|தேடு|వెతకండి|সার্চ|શોધો|ਖੋਜ|ଖୋଜ")
     fun safe(text: String) = !ScreenPolicy.protectedLabel(text) && !code.containsMatchIn(text)
 
@@ -19,7 +20,7 @@ internal object PlannerScreen {
             if (n.editable) return@mapNotNull n.copy(text = "", description = "", hint = n.hint.take(60))
             if (!safe(n.text)) return@mapNotNull null
             fun allowed(s: String) = navigation.matches(s) || s.length >= 2 && goal.contains(s, true)
-            val requested = n.labels.any(::allowed)
+            val requested = n.labels.any(::allowed) || (!privateChat && n.labels.any { search.containsMatchIn(it) || it.endsWith(".pdf", true) })
             if (privateChat && !requested && !n.scrollable) return@mapNotNull null
             if (!(goal.startsWith("Read this screen aloud") || n.clickable || n.checkable || n.scrollable ||
                     requested || n.labels.any { label -> terms.any { label.contains(it, true) } })) return@mapNotNull null

@@ -238,10 +238,19 @@ def finalize_plan(plan: PlannedAction, request: PlanRequest) -> PlannedAction:
         plan.requires_confirmation = False
         return plan
     follow_up = bool(re.search(r"\b(?:then|after|and|aur|phir|jaakar|jaake|search|find|play|type)\b|और|फिर|ढूंढ|चलाओ", goal, re.I))
+    if action == NextAction.TAP and _is_files_package(request.current_package):
+        query = _file_search_query(goal)
+        if query:
+            match = _file_search_result_action(query, request.ui_nodes, request.language_code,
+                                               request.language_style, request.step_history)
+            plan.is_terminal = bool(match and match.action == NextAction.TAP and match.target_node_id
+                                    and match.target_node_id == plan.target_node_id
+                                    and _file_search_submitted(query, request.step_history))
+            return plan
     if action == NextAction.TAP and plan.is_terminal and plan.requires_confirmation:
         return plan
     if action == NextAction.OPEN_APP:
-        plan.is_terminal = bool(_explicit_app_name(goal) and not follow_up)
+        plan.is_terminal = bool(_explicit_app_name(goal) and not follow_up and not _file_search_query(goal))
     elif action in {NextAction.OPEN_URL, NextAction.WEB_SEARCH, NextAction.SEARCH_YOUTUBE}:
         plan.is_terminal = not follow_up or action == NextAction.SEARCH_YOUTUBE or action == NextAction.WEB_SEARCH
     else:
@@ -540,7 +549,7 @@ def _web_search_query(goal: str) -> str | None:
 
 
 FILE_EXTENSION = r"pdf|docx?|xlsx?|pptx?|odf|ods|odp|txt|jpe?g|png"
-FILE_SEARCH_VERB = re.compile(r"\b(?:find|search|look for|dhundh|dhundo|dhundho|dhoondh|dhoondo|dhoondho|khoj|khojo|ढूंढ|खोज|खोजो|தேடு|వెతుకు)\b|ढूंढ|खोज", re.IGNORECASE)
+FILE_SEARCH_VERB = re.compile(r"\b(?:find|search|look for|dhundh|dhundo|dhundho|dhoondh|dhoondo|dhoondho|khoj|khojo|ढूंढ|खोज|खोजो|தேடு|వెతుకు)\b|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ", re.IGNORECASE)
 
 
 def _file_search_reply(kind: str, value: str, language_code: str, language_style: str) -> str:
@@ -576,7 +585,7 @@ def _file_search_query(goal: str) -> str | None:
     has_search_intent = bool(FILE_SEARCH_VERB.search(goal))
     if filename and has_search_intent:
         return filename.group(1)
-    if has_search_intent and re.search(r"aadhaar|aadhar|adhar|आधार", goal, re.IGNORECASE):
+    if has_search_intent and re.search(r"aadhaar|aadhar|adhar|आधार|ಆಧಾರ್?|ആധാർ|ആധാര്|ஆதார்|ఆధార్|আধার|આધાર|ਆਧਾਰ|ଆଧାର", goal, re.IGNORECASE):
         return "Aadhaar card" if re.search(r"card|कार्ड|car\b", goal, re.IGNORECASE) else "Aadhaar"
     for pattern, label in (
         (r"pan\s*card|पैन\s*कार्ड", "PAN card"),
@@ -626,7 +635,7 @@ def _file_search_next_action(
         if not isinstance(node, dict) or node.get("visible") is False or node.get("enabled") is False:
             continue
         label = " ".join(str(node.get(key) or "") for key in ("text", "contentDescription", "hint", "resource_id", "resourceId", "id"))
-        if not re.search(r"search|find|look for|खोज|ढूंढ|தேடு|వెతుకు", label, re.IGNORECASE):
+        if not re.search(r"search|find|look for|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ", label, re.IGNORECASE):
             continue
         if node.get("editable"):
             search_fields.append(node)
@@ -695,8 +704,8 @@ def _file_search_result_action(
         for step in step_history or []
     )
     if already_tapped:
-        return PlannedAction(action=NextAction.DONE, is_terminal=True, requires_confirmation=False,
-                             spoken_reply=_file_search_reply("opened", label, language_code, language_style), reasoning_short="The matching file was already opened.")
+        return PlannedAction(action=NextAction.NEEDS_USER, spoken_reply="Please check the matching file.",
+                             reasoning_short="Do not tap a file twice.")
     return PlannedAction(
         action=NextAction.TAP, target_node_id=str(node.get("id") or "") or None,
         target_text=label[:160], is_terminal=False, requires_confirmation=False,
@@ -981,6 +990,8 @@ def _safe_plan(
     if deterministic:
         history = step_history or []
         already_performed = any(isinstance(step, dict) and step.get("action") == deterministic.action.value for step in history)
+        if already_performed and not any(isinstance(step, dict) and step.get("action") == deterministic.action.value and step.get("verified") is True for step in history):
+            return PlannedAction(action=NextAction.NEEDS_USER, spoken_reply="Check the app and try again.", reasoning_short="Navigation unverified.")
         if already_performed:
             # A native navigation intent has already run. File searches continue
             # through the visible Files controls instead of launching it again.

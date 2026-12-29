@@ -50,6 +50,19 @@ internal object Execution {
         }
     }
 
+    fun playing(pkg: String, nodes: List<IndexedNode>, query: String, audioActive: Boolean): Boolean {
+        if (!youtubePlayer(pkg, nodes)) return false
+        val title = nodes.any { node ->
+            node.visible && !node.editable && Regex("(?i)title|player|metadata|watch").containsMatchIn(node.resourceId) &&
+                !Regex("(?i)related|suggest|thumbnail|mini|recommend|search|ad_slot").containsMatchIn(node.resourceId) &&
+                node.labels.any { VoiceShortcuts.videoResult(it, "video_title", query) }
+        }
+        val paused = nodes.any { it.visible && it.resourceId.contains("player") && it.description.equals("Play", true) }
+        val pauseControl = nodes.any { it.visible && it.resourceId.contains("player") &&
+            Regex("(?i)^(pause|रोकें|थांबवा|இடைநிறுத்து|ವಿರಾಮ|താൽക്കാലികമായി നിർത്തുക)$").matches(it.description) }
+        return title && !paused && (pauseControl || audioActive)
+    }
+
     fun canDismissKeyboard(screen: LiveScreen, covered: Boolean, editing: Boolean) =
         covered && !editing && screen.keyboard && !screen.dialog && !screen.chooser && screen.pkg.isNotBlank() &&
             !ScreenPolicy.banking(screen.pkg)

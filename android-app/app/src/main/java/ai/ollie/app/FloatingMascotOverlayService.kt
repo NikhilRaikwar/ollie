@@ -1375,7 +1375,8 @@ class FloatingMascotOverlayService : Service() {
                 coordinator.observe(generation) {
                     val player = youtube.awaitScreen(5000) {
                         val screen = youtube.snapshotActiveWindow()
-                        Execution.youtubePlayer(screen.optString("package"), ScreenIndex.indexed(screen))
+                        Execution.playing(screen.optString("package"), ScreenIndex.indexed(screen), query,
+                            getSystemService(android.media.AudioManager::class.java).isMusicActive)
                     }
                     if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
                     setTaskBusy(false)
@@ -1388,6 +1389,24 @@ class FloatingMascotOverlayService : Service() {
             } else if (attempt < 19) playFirstThenFinish(generation, attempt + 1, query)
             else recover("Please choose a video from the results.", "नतीजों में से एक वीडियो चुन लें।")
         }, 500)
+    }
+
+    private fun monitorCall(generation: Long) {
+        callPauseUntil = now() + 15000
+        coordinator.observe(generation) {
+            repeat(30) {
+                kotlinx.coroutines.delay(400)
+                if (generation != taskGeneration || taskCancelled || Shield.active) return@observe
+                if (checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                    runCatching { getSystemService(android.telecom.TelecomManager::class.java).isInCall }.getOrDefault(false)) {
+                    setState("Call in progress")
+                    addActivity("Phone call started", "You confirmed the number")
+                    return@observe
+                }
+            }
+            setState("Check the call in Phone")
+        }
     }
 
     private fun reviewContact(
@@ -1428,8 +1447,8 @@ class FloatingMascotOverlayService : Service() {
                 if (draft == null) {
                     callPauseUntil = now() + 5000
                     conversation.clear()
-                    setState(if (direct) "Calling…" else "Check the number in Phone")
-                    addActivity("Opened Phone", "You reviewed the number")
+                    setState("Check the number in Phone")
+                    if (direct) monitorCall(generation)
                 } else {
                     val access = OllieAccessibilityService.current() ?: return@setItems
                     setTaskBusy(true)
@@ -1601,9 +1620,10 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         coordinator.observe(generation) {
+            if (goalState?.intent == "place_call") { setTaskBusy(false); monitorCall(generation); return@observe }
             val verified = service.verifyAction(pending, before, null)
             if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
-            if (!verified || goalState?.intent == "place_call") {
+            if (!verified) {
                 recover("Check the result on your phone.", "फ़ोन पर नतीजा जाँचें।")
                 return@observe
             }

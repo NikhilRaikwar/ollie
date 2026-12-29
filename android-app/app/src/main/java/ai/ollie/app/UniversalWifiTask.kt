@@ -6,7 +6,7 @@ import android.net.wifi.WifiManager
 import android.provider.Settings
 
 internal object WifiSelection {
-    private val wifi = Regex("""(?i)(?:\bwi[\s-]?fi\b|वाई[\s-]?फाई|वाइ[\s-]?फाइ|விவைபை|వైఫై)""")
+    private val wifi = Regex("""(?i)(?:\bwi[\s-]?fi\b|वाई[\s-]?फाई|वाइ[\s-]?फाइ|விவைபை|వైఫై|ವೈಫೈ|വൈഫൈ|વાઇફાઇ|ওয়াইফাই|ਵਾਈਫਾਈ|ୱାଇଫାଇ)""")
     fun select(nodes: List<IndexedNode>): IndexedNode? {
         val byId = nodes.associateBy { it.id }
         return nodes.filter { node ->
@@ -84,7 +84,9 @@ internal class UniversalWifiTask(
         stage("Waiting…")
         return access.awaitScreen(10000) {
             if (!current()) return@awaitScreen false
-            val checked = access.liveTarget(node.id, afterAction = true)?.takeIf { it.isCheckable }?.isChecked
+            val fresh = access.snapshotActiveWindow()
+            if (fresh.optString("package") != settingsPackage) return@awaitScreen false
+            val checked = WifiSelection.select(ScreenIndex.indexed(fresh))?.checked
             NodeMatching.verifiedToggle(desired, checked, state())
         }
     }

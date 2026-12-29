@@ -84,6 +84,7 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
                         !supported -> "Offline voice unavailable. Tap the bubble."
                         denied -> "Allow microphone and phone access."
                         enabled && !running -> "Wake Ollie once to start"
+                        enabled && prefs.getBoolean("conversation", false) -> "Follow up within 8 seconds"
                         enabled -> "Say the name each time"
                         else -> "Talk without tapping"
                     }, color = Muted, fontSize = 12.sp)
@@ -100,7 +101,7 @@ internal fun VoiceControls(language: String, pickLanguage: () -> Unit, onWake: (
     }
     if (explain) AlertDialog(onDismissRequest = { explain = false },
         title = { Text("Say “$phrase” to start") },
-        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Say “$phrase” before each request. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
+        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Conversation mode allows 8-second follow-ups without the name. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
         confirmButton = { TextButton(onClick = {
             explain = false
             permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE))

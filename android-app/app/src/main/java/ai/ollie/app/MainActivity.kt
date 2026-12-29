@@ -631,11 +631,11 @@ private fun SettingsScreen(
         }
         val wakeEnabled = followPrefs.getBoolean("wake", false)
         var strict by remember { mutableStateOf(followPrefs.getBoolean("strict_wake", true)) }
-        var handsFree by remember(permissionsRevision) { mutableStateOf(followPrefs.getBoolean("follow", false) &&
+        var handsFree by remember(permissionsRevision) { mutableStateOf(followPrefs.getBoolean("conversation", followPrefs.getBoolean("follow", false) && !wakeEnabled) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) }
         val callAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             handsFree = granted
-            followPrefs.edit().putBoolean("follow", granted).apply()
+            followPrefs.edit().putBoolean("conversation", granted).putBoolean("follow", false).apply()
         }
         SettingsCard("Voice", "Phone access pauses listening during calls.") {
             PolicyButton("Reply language · " + VoiceOptions.languages[scanLanguage], onClick = onPickLanguage)
@@ -650,13 +650,14 @@ private fun SettingsScreen(
                 Text(if (strict) "Best for noisy rooms. Say “Hey Ollie” before each request."
                     else "Say “Ollie” before each request. Short names can trigger by mistake.",
                     color = Muted, fontSize = 13.sp)
-            } else Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Listen for 8 seconds after replies", Modifier.weight(1f), color = Ink)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Conversation mode · listen for 8 seconds after replies", Modifier.weight(1f), color = Ink)
                 androidx.compose.material3.Switch(checked = handsFree, onCheckedChange = { enabled ->
                     if (enabled) callAccess.launch(Manifest.permission.READ_PHONE_STATE)
                     else {
                         handsFree = false
-                        followPrefs.edit().putBoolean("follow", false).putBoolean("wake", false).apply()
+                        followPrefs.edit().putBoolean("conversation", false).putBoolean("follow", false).apply()
                     }
                 })
             }

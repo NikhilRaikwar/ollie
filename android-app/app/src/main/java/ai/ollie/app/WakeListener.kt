@@ -51,13 +51,14 @@ internal class WakeGate {
                     now: Long, quietUntil: Long) =
             !busy && !playing && !recording && !media && now >= quietUntil
 
-        fun followWithoutName(wake: Boolean, follow: Boolean) = !wake && follow
+        fun followWithoutName(wake: Boolean, follow: Boolean, conversation: Boolean = false) = conversation || (!wake && follow)
     }
 }
 
 // Only the installed offline recognizer can listen between requests.
 internal class WakeListener(
     private val context: Context,
+    private val enabled: () -> Boolean,
     private val allowed: () -> Boolean,
     private val strict: () -> Boolean,
     private val wake: (String) -> Unit,
@@ -86,16 +87,17 @@ internal class WakeListener(
     fun start() {
         stop()
         errors = 0
-        handler.post(poll)
+        if (enabled()) handler.post(poll)
     }
 
     private val poll = object : Runnable {
         override fun run() {
+            if (!enabled()) { stop(); return }
             if (!allowed()) release()
             else if (recognizer == null && SystemClock.elapsedRealtime() >= next) {
                 if (!runCatching { listen() }.getOrDefault(false)) { stop(); unavailable(); return }
             }
-            handler.postDelayed(this, 350)
+            handler.postDelayed(this, if (recognizer == null) 1000 else 350)
         }
     }
 
@@ -129,7 +131,7 @@ internal class WakeListener(
                     errors = 0
                     finish(500)
                 } else if (++errors >= 3) { stop(); unavailable() }
-                else finish(2500)
+                else finish(1500L * errors)
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}

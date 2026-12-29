@@ -72,21 +72,19 @@ internal class VoiceCapture(
         }
         val previous = prefix
         val joined = VoiceShortcuts.join(previous, text)
-        if (previous.isEmpty() && !finishing.get() && VoiceShortcuts.mayContinue(text)) {
-            prefix = joined
-            listener.partial(joined)
-            val commit = Runnable {
-                if (!running.get()) return@Runnable
-                if (!allowed()) { stop(); listener.unavailable(); return@Runnable }
-                // New audio may arrive before the relay's next speech_start notification.
-                if (!finishing.get() && synchronized(lock) { heardSpeech && quietMs < 300 }) return@Runnable
-                listener.final(joined, language)
-            }
-            delayedFinal = commit
-            main.postDelayed(commit, 520)
-        } else {
+        prefix = joined
+        val delay = TurnTiming.waitFor(joined, synchronized(lock) { quietMs })
+        if (delay == 0L || finishing.get()) { listener.final(joined, language); return }
+        listener.partial(joined)
+        val commit = Runnable {
+            if (!running.get()) return@Runnable
+            if (!allowed()) { stop(); listener.unavailable(); return@Runnable }
+            // New speech invalidates the tentative end. A missing final falls back to the entire PCM turn.
+            if (synchronized(lock) { heardSpeech && quietMs < 300 }) return@Runnable
             listener.final(joined, language)
         }
+        delayedFinal = commit
+        main.postDelayed(commit, delay)
     }
     private var echo: AcousticEchoCanceler? = null
     private var suppression: NoiseSuppressor? = null
@@ -209,9 +207,9 @@ internal class VoiceCapture(
                         if (!heardSpeech) { heardSpeech = true; localStart = true }
                         quietMs = 0
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
-                    if (heardSpeech && (quietMs >= 1250 || pcm.size() >= 16000 * 2 * 20)) localEnd = true
+                    if (heardSpeech && (quietMs >= TurnTiming.silence || pcm.size() >= 16000 * 2 * 20)) localEnd = true
                 }
-                if (streaming && ((localEnd && quietMs >= 1300) || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
+                if (streaming && ((localEnd && quietMs >= TurnTiming.silence + 160) || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
                 if (!streaming) {
                     if (localStart) main.post { if (running.get()) listener.speechStarted() }
                     if (localEnd) { emitFallback(); break }

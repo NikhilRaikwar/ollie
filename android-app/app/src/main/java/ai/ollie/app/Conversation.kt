@@ -1,5 +1,16 @@
 package ai.ollie.app
 
+internal object TurnTiming {
+    const val silence = 1450
+    fun waitFor(text: String, quiet: Int): Long {
+        if (FollowUp().stop(text)) return 0
+        val clean = text.trim().trimEnd('.', '!', '?', '।')
+        val simple = clean.lowercase() in setOf("back", "home", "go back", "next", "done", "ho gaya") ||
+            VoiceShortcuts.video(clean) != null || DraftEdit.parse(clean)?.rewrite != null
+        return ((if (simple) 780 else silence) - quiet).coerceAtLeast(60).toLong()
+    }
+}
+
 internal class FollowUp {
     private var opens = -1L
     fun finished(now: Long) { opens = now + 400 }

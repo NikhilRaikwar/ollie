@@ -156,7 +156,7 @@ class FloatingMascotOverlayService : Service() {
         super.onCreate()
         voicePrefs.registerOnSharedPreferenceChangeListener(voiceChanged)
         // Disable the old experimental background wake mode on upgraded installs.
-        voicePrefs.edit().putBoolean("wake", false).apply()
+        voicePrefs.edit().putBoolean("wake", false).putBoolean("conversation", false).putBoolean("follow", false).apply()
         wakeListener.stop()
         Shield.changed = { blocked ->
             if (blocked) {
@@ -216,8 +216,7 @@ class FloatingMascotOverlayService : Service() {
         pausedByUser = false
         updateBubbleVisibility()
         wakePaused = false
-        if (intent?.getBooleanExtra(EXTRA_START_LISTENING, false) == true) onBubbleTap()
-        else wakeListener.start()
+        if (intent?.action == ACTION_START) setState("Ready")
         if (confirmationView == null) {
             PendingActionController.current()?.let { restored ->
                 pendingAction = restored
@@ -466,14 +465,6 @@ class FloatingMascotOverlayService : Service() {
         if (Shield.active || taskCancelled || generation != taskGeneration) return
         conversation.remember(currentGoal, lastSpoken, app)
         setState("Ready")
-        if (!followWithoutName() || mediaPlaying() || OllieAccessibilityService.current() == null) return
-        wakeListener.stop()
-        follow.finished(now())
-        handler.postDelayed({
-            if (generation == taskGeneration && !taskCancelled && !wakePaused && !speaking && streamPlayback == null &&
-                voiceCapture == null && follow.listening(now(), safeMic(true)) && !mediaPlaying()) startRecording(true)
-            else if (generation == taskGeneration && !wakePaused && isRunning) wakeListener.start()
-        }, 650)
     }
 
     private fun onBubbleTap() {
@@ -632,7 +623,7 @@ class FloatingMascotOverlayService : Service() {
             setOf("try again", "retry", "phir se", "फिर से", "दोबारा", TurnLanguage.forCode(currentLanguage).again)) retry.first else spoken
         if (text.isEmpty() && raw.isNotBlank()) {
             setTaskBusy(false)
-            startRecording()
+            setState("Ready")
             return
         }
         if (follow.stop(text)) { awaitingChatDraftText = false; wakePaused = true; wakeListener.stop(); cancelCurrentTask(); setState("Ready"); return }
@@ -2352,7 +2343,7 @@ class FloatingMascotOverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ollie_bubble)
             .setContentTitle("Ollie is ready")
-            .setContentText("Tap Ollie to talk; Conversation mode enables short follow-ups")
+            .setContentText("Tap the bubble for each request")
             .addAction(R.drawable.ollie_bubble, "Stop Ollie", stop)
             .setOngoing(true)
             .setContentIntent(openApp)
@@ -2366,7 +2357,6 @@ class FloatingMascotOverlayService : Service() {
         const val ACTION_STOP = "ai.ollie.app.STOP_OVERLAY"
         const val ACTION_CANCEL_TASK = "ai.ollie.app.CANCEL_CURRENT_TASK"
         const val EXTRA_LANGUAGE = "ai.ollie.app.LANGUAGE"
-        const val EXTRA_START_LISTENING = "ai.ollie.app.START_LISTENING"
         const val EXTRA_HOME_FOREGROUND = "ai.ollie.app.HOME_FOREGROUND"
         const val ACTION_HIDE_FOR_HOME = "ai.ollie.app.HIDE_BUBBLE_FOR_HOME"
         const val ACTION_SHOW_FOR_EXTERNAL_APP = "ai.ollie.app.SHOW_BUBBLE_FOR_EXTERNAL_APP"

@@ -44,7 +44,7 @@ Open a test chat, tap the floating mascot and try these requests in order.
 | “English mein kar do.” | Ollie rewrites the same draft in English. |
 | “Thoda professional bana do.” | Review the new wording. You tap **Send** yourself. |
 
-Tap the bubble to start each request. If you enable **Conversation mode**, Ollie listens for an eight-second follow-up after a reply. There is no background “Hey Ollie” wake listener. Tap the bubble to interrupt speech, or tap **Stop** to cancel a task.
+Tap the bubble to start each request. The microphone stays off until you tap the bubble, including for follow-ups. There is no background “Hey Ollie” wake listener. Tap the bubble to interrupt speech, or tap **Stop** to cancel a task.
 
 ### Three more ways to try Ollie
 
@@ -113,15 +113,15 @@ Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam, Punjabi an
 
 1. Download `ollie.apk` from [GitHub Releases](https://github.com/NikhilRaikwar/ollie/releases/latest).
 2. Install it, grant microphone and overlay access, and enable **Ollie screen helper** in Android Accessibility settings.
-3. Open Ollie, grant the permissions you choose, tap **Wake Ollie**, and speak naturally in your language. In another app, tap the floating bubble to talk. The microphone is not left listening for a wake phrase in the background.
-
-## Local Development Setup
+3. Open Ollie, grant the permissions you choose, tap **Wake Ollie**, then tap the floating bubble to speak. The microphone is not left listening for a wake phrase in the background.
 
 ### Try a draft without sending
 
-Open your WhatsApp self-chat with an empty message box. Select **Do it for me** and tap the floating Ollie. Say “Likh do main 5 baje aaunga.” Check the draft, then say “Make it professional” and “Hindi mein likho” on separate turns. Tap the bubble again if the listening window has closed. Check that the time and chat stay the same. You control Send.
+Open your WhatsApp self-chat with an empty message box. Select **Do it for me** and tap the floating Ollie. Say “Likh do main 5 baje aaunga.” Check the draft, then say “Make it professional” and “Hindi mein likho” on separate turns. Tap the bubble before each turn. Check that the time and chat stay the same. You control Send.
 
 For a named recipient, enable saved contact lookup and review the name and number before picking the chat. [See device checks and known gaps](docs/command-matrix.md).
+
+## Local Development Setup
 
 ### 1. Backend
 

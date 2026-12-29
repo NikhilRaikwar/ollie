@@ -358,7 +358,6 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                 onOpenSettings = { settingsOpen = true },
                 language = scanLanguage,
                 onPickLanguage = { languagePicker = true },
-                onVoiceChange = { permissionsRevision++ },
                 bankingPause = bankingPause,
                 onPauseForBanking = {
                     bankingPause = BankingPause.STOPPING
@@ -381,12 +380,12 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                         val intent = Intent(context, FloatingMascotOverlayService::class.java)
                             .setAction(FloatingMascotOverlayService.ACTION_START)
                             .putExtra(FloatingMascotOverlayService.EXTRA_LANGUAGE, "unknown")
-                            .putExtra(FloatingMascotOverlayService.EXTRA_HOME_FOREGROUND, true)
-                            .putExtra(FloatingMascotOverlayService.EXTRA_START_LISTENING, true)
+                            .putExtra(FloatingMascotOverlayService.EXTRA_HOME_FOREGROUND, false)
                         context.startForegroundService(intent)
                         overlayRunning = true
-                        status = "Speak now. Tap Stop whenever you want."
-                        addLocalActivity(prefs, "Ollie is listening", "Speak naturally; tap Stop to end the request", activityLog)
+                        status = "Tap the bubble to speak."
+                        addLocalActivity(prefs, "Ollie is ready", "Tap the bubble to speak", activityLog)
+                        activity.moveTaskToBack(true)
                     }
                 },
                 onSleep = {
@@ -505,7 +504,6 @@ private fun HomeScreen(
     onOpenSettings: () -> Unit,
     language: String,
     onPickLanguage: () -> Unit,
-    onVoiceChange: () -> Unit,
     bankingPause: BankingPause,
     onPauseForBanking: () -> Unit,
     onWake: () -> Unit,
@@ -548,8 +546,8 @@ private fun HomeScreen(
                     else -> if (hindi) "आज क्या करना है?" else "What can I help with?"
                 }, color = Ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 if (!paused) Text(when {
-                    overlayRunning -> if (hindi) "अब बोलें। बबल दूसरे ऐप में दिखेगा।" else "Speak now. The bubble appears over other apps."
-                    else -> if (hindi) "ऑली जगाएँ और बोलें; बैकग्राउंड में नहीं सुनेगा।" else "Tap Wake Ollie and speak. No background wake listening."
+                    overlayRunning -> if (hindi) "बोलने के लिए ऑली को टैप करें।" else "Tap the floating Ollie to speak."
+                    else -> if (hindi) "ऑली जगाएँ, फिर बोलने के लिए बबल टैप करें।" else "Wake Ollie, then tap the floating bubble to speak."
                 }, color = Ink, fontSize = 15.sp)
                 if (paused) BankingPauseCard(bankingPause, onPauseForBanking, onAccessibilitySettings)
                 if (!paused || bankingPause == BankingPause.OFF) Button(
@@ -575,7 +573,7 @@ private fun HomeScreen(
                 AccessibilityShortcut(accessibilityReady, onAccessibilitySettings, inset = true)
                 if (!micReady) PolicyButton("Allow microphone", onClick = onMic)
                 else if (!overlayReady) PolicyButton("Allow the floating bubble", onClick = onOverlaySettings)
-                ConversationControls(language, onPickLanguage, permissionsRevision, onVoiceChange)
+                ReplyLanguageControl(language, onPickLanguage)
             }
         }
         Row(Modifier.fillMaxWidth().background(Color(0xFFEDEAE4), CircleShape).padding(4.dp),
@@ -651,7 +649,7 @@ private fun SettingsScreen(
             PolicyButton(updateLabel, onClick = onUpdate)
             PolicyButton("Send feedback", onClick = onFeedback)
         }
-        SettingsCard("Tap to talk", "Tap Wake Ollie and speak, or tap the bubble in another app. Optional Conversation mode listens for 8 seconds after replies; there is no background wake phrase.") {
+        SettingsCard("Tap to talk", "Wake Ollie shows the bubble. Tap it for each request. Tap Stop to cancel.") {
             PolicyButton("Reply language · " + VoiceOptions.languages[scanLanguage], onClick = onPickLanguage)
         }
         var contacts by remember { mutableStateOf(followPrefs.getBoolean("contacts", false) &&
@@ -771,7 +769,7 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
 
 private const val privacyPolicy = """Ollie checks GitHub for new releases on startup at most twice a day, or when you request a check. Feedback you choose to send is delivered to the developer through Resend. Do not include sensitive information.
 
-Ollie is a voice-first phone helper. It uses your microphone after you tap Wake Ollie or the floating Ollie bubble and, if you opt in, during an eight-second follow-up window after replies. It does not listen for a wake phrase in the background. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
+Ollie is a voice-first phone helper. It uses your microphone only when you tap the floating Ollie bubble. It does not listen for a wake phrase in the background. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
 
 When you ask Ollie to help with another app, Ollie may send a compact snapshot of visible screen controls to its backend so it can identify the next step. Password and OTP fields are redacted when Android exposes those labels. Ollie checks foreground app identity to hide the overlay and stop tasks in recognized banking apps. It does not collect their screen contents. Recognized banking screens or Pause for UPI / Banking stop the bubble and ask Android to disable Ollie screen helper. Only you can turn it back on in Settings.
 
@@ -789,7 +787,7 @@ private const val accessibilityDisclosure = """Ollie uses Android Accessibility 
 
 When you request help, a compact snapshot of visible controls may be sent to the Ollie backend and processed by Sarvam to identify the next step. Ollie does not run a background screen-monitoring loop.
 
-You can turn off Ollie screen helper at any time in Android Settings > Accessibility. The microphone starts after you tap Wake Ollie or the floating Ollie bubble; optional Conversation mode listens for eight seconds after a reply. Tap Stop to end it."""
+You can turn off Ollie screen helper at any time in Android Settings > Accessibility. The microphone starts when you tap the floating Ollie bubble. Tap Stop to end it."""
 
 private const val dataPolicy = """Permission                         Why Ollie asks
 READ_CONTACTS                      Finds contacts locally when you opt in.

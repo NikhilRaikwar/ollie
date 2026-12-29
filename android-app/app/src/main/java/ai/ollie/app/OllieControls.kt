@@ -42,23 +42,7 @@ internal fun LanguagePicker(selected: String, onPick: (String) -> Unit, onClose:
 }
 
 @Composable
-internal fun ConversationControls(language: String, pickLanguage: () -> Unit, revision: Int, onChange: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = context.getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
-    val phoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-    val enabled = remember(revision, phoneGranted) {
-        phoneGranted && prefs.getBoolean("conversation", prefs.getBoolean("follow", false) && !prefs.getBoolean("wake", false))
-    }
-    var denied by remember { mutableStateOf(false) }
-    var explain by remember { mutableStateOf(false) }
-    fun save(on: Boolean) {
-        prefs.edit().putBoolean("conversation", on).putBoolean("follow", false).apply()
-        onChange()
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        denied = !granted
-        save(granted)
-    }
+internal fun ReplyLanguageControl(language: String, pickLanguage: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         HorizontalDivider(color = CardBorder)
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = pickLanguage),
@@ -68,25 +52,7 @@ internal fun ConversationControls(language: String, pickLanguage: () -> Unit, re
             Text(VoiceOptions.languages[language] ?: "Auto-detect", color = DeepBlue, fontSize = 14.sp)
             Icon(Icons.Default.ExpandMore, null, tint = DeepBlue)
         }
-        HorizontalDivider(color = CardBorder)
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Mic, null, tint = DeepBlue)
-            Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
-                Text("Conversation mode", color = Ink)
-                Text(if (denied) "Allow phone access to pause during calls." else "Listen for 8 seconds after a reply",
-                    color = Muted, fontSize = 12.sp)
-            }
-            Switch(checked = enabled, onCheckedChange = { if (it) explain = true else save(false) })
-        }
     }
-    if (explain) AlertDialog(onDismissRequest = { explain = false },
-        title = { Text("Keep the conversation going?") },
-        text = { Text("After Ollie replies, the microphone can hear anyone nearby for 8 seconds. Spoken commands go to Sarvam AI. Phone access pauses listening during calls. Tap Stop to end a conversation.") },
-        confirmButton = { TextButton(onClick = {
-            explain = false
-            if (phoneGranted) save(true) else permission.launch(Manifest.permission.READ_PHONE_STATE)
-        }) { Text("Enable") } },
-        dismissButton = { TextButton(onClick = { explain = false }) { Text("Not now") } })
 }
 
 @Composable

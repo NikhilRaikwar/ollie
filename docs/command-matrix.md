@@ -36,8 +36,13 @@ This matrix separates automated contract coverage from physical-device verificat
 
 ## Device run record
 
+The final tap-to-talk build requires a bubble tap for every turn. It retains short task context but does not automatically reopen the microphone. Tests below describe individual checks, not a blanket pass for the full command matrix.
+
 | Date / build | Device | Area | Result | Evidence / recovery note |
 | --- | --- | --- | --- | --- |
+| 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Wake Ollie | Passed once | Bubble appeared over the launcher. Android AppOps showed no new recording. |
+| 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Bubble tap and Stop | 3/3 | Android AppOps showed recording start and end for each tap pair. This checks microphone cancellation only. |
+| 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Named WhatsApp draft and rewrites, YouTube, regional Files, Settings, Show Me, banking suppression | Unverified | No three consecutive end-to-end passes on this build. |
 | Current local debug build | iQOO Z3 5G, Android 13 | Home, Settings, Scan & Explain, language picker, permissions | Partial pass | Screens rendered; Accessibility service and overlay permission were enabled. |
 | 2026-12-29, before fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp named contact | Failed | Stayed on the chat list and targeted unrelated controls. Stopped the task. |
 | 2026-12-29, fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp self-chat | One user-confirmed sequence | Dictation, professional rewrite and Hindi rewrite. Does not establish recipient lookup or three consecutive full runs. |

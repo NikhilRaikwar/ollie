@@ -50,13 +50,16 @@ object BackendClient {
         goal: String,
         languageCode: String,
         currentPackage: String?,
-        uiNodes: JSONArray,
+        snapshot: JSONObject,
         stepHistory: JSONArray,
         languageStyle: String = "natural",
         goalState: JSONObject? = null,
         generation: Long = 0,
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback) {
+        val state = goalState ?: JSONObject()
+        val projected = PlannerScreen.project(snapshot, goal, state, stepHistory)
+        check(!Shield.active && !ScreenPolicy.banking(currentPackage.orEmpty()))
         postJson(
             "$baseUrl/api/agent-step",
             JSONObject()
@@ -64,35 +67,9 @@ object BackendClient {
                 .put("language_code", languageCode)
                 .put("language_style", languageStyle)
                 .put("current_package", currentPackage)
-                .put("ui_nodes", uiNodes)
+                .put("ui_nodes", projected)
                 .put("step_history", stepHistory)
-                .put("goal_state", goalState).put("generation_id", generation),
-        )
-    }
-
-    fun voiceStep(
-        baseUrl: String,
-        audio: ByteArray,
-        languageCode: String,
-        currentPackage: String?,
-        uiNodes: JSONArray,
-        stepHistory: JSONArray,
-        lastSpoken: String = "",
-        onRetry: () -> Unit = {},
-        callback: (Result<JSONObject>) -> Unit,
-    ) = async(callback, onRetry) {
-        multipart(
-            "$baseUrl/api/voice-step",
-            fields = mapOf(
-                "language_code" to languageCode,
-                "current_package" to currentPackage.orEmpty(),
-                "ui_nodes" to uiNodes.toString(),
-                "step_history" to stepHistory.toString(),
-                "last_spoken" to lastSpoken,
-            ),
-            fileName = "ollie-command.m4a",
-            mimeType = "audio/mp4",
-            bytes = audio,
+                .put("goal_state", state).put("generation_id", generation),
         )
     }
 

@@ -16,9 +16,8 @@ internal fun AccessibilityNodeInfo.protectedControl(): Boolean = runCatching {
     if (isPassword) return true
     val id = viewIdResourceName?.substringAfterLast('/').orEmpty()
     if (ScreenPolicy.protectedField(false, inputType, id)) return true
-    if (!isEditable) return false
-    ScreenPolicy.protectedLabel(listOf(hintText, contentDescription).joinToString(" ")) ||
-        (android.os.Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive)
+    if (android.os.Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive) return true
+    ScreenPolicy.protectedLabel(listOf(hintText, contentDescription).joinToString(" "))
 }.getOrDefault(true)
 
 class OllieAccessibilityService : AccessibilityService() {

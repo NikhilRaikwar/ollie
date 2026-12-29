@@ -901,7 +901,7 @@ class FloatingMascotOverlayService : Service() {
             continuePlan(launch, history, 0); return
         }
         BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
-            snapshot.optJSONArray("nodes") ?: JSONArray(), history, currentLanguageStyle,
+            snapshot, history, currentLanguageStyle,
             (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
@@ -1182,7 +1182,7 @@ class FloatingMascotOverlayService : Service() {
                     val snapshot = service.snapshotActiveWindow()
                     if (generation != taskGeneration || taskCancelled || Shield.active) return@postDelayed
                     BackendClient.plan(baseUrl, currentGoal, currentLanguage, snapshot.optString("package"),
-                        snapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, state.toJson().put("turns", conversation.json()), generation) { result ->
+                        snapshot, steps, currentLanguageStyle, state.toJson().put("turns", conversation.json()), generation) { result ->
                         if (generation != taskGeneration || taskCancelled) return@plan
                         result.onSuccess { acceptPlan(it, steps, step + 1, null) }
                             .onFailure { setTaskBusy(false); setState("Ollie paused safely") }
@@ -1280,7 +1280,7 @@ class FloatingMascotOverlayService : Service() {
             }
             val activeService = OllieAccessibilityService.current()
             if (activeService == null) { setTaskBusy(false); setState("Turn on access"); return@waitForWindowChange }
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot.optJSONArray("nodes") ?: JSONArray(), steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot, steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
@@ -1547,7 +1547,7 @@ class FloatingMascotOverlayService : Service() {
                 requestInitialPlan(currentGoal, generation)
                 return@postDelayed
             }
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current.optJSONArray("nodes") ?: JSONArray(), nextHistory, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, current.optString("package"), current, nextHistory, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
                 if (generation != taskGeneration || taskCancelled) return@plan
                 result.onSuccess { response ->
                     acceptPlan(response, nextHistory, 0, null)
@@ -1641,8 +1641,7 @@ class FloatingMascotOverlayService : Service() {
         setTaskBusy(true)
         setState("Reading…")
         val generation = taskGeneration
-        val nodes = snapshot.optJSONArray("nodes") ?: JSONArray()
-        BackendClient.plan(baseUrl, "Read this screen aloud in simple language. Do not tap or change anything.", currentLanguage, snapshot.optString("package"), nodes, JSONArray()) { result ->
+        BackendClient.plan(baseUrl, "Read this screen aloud in simple language. Do not tap or change anything.", currentLanguage, snapshot.optString("package"), snapshot, JSONArray()) { result ->
             if (taskCancelled || generation != taskGeneration) return@plan
             result.onSuccess { plan ->
                 val message = plan.optString("spoken_reply", "I can’t summarize this screen yet.")

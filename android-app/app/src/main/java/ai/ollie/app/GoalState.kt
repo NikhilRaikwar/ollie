@@ -8,6 +8,7 @@ internal data class Turn(val intent: String, val reply: String, val app: String)
 internal class Conversation {
     val turns = ArrayDeque<Turn>()
     fun remember(intent: String, reply: String, app: String) {
+        if (!PlannerScreen.safe(intent) || !PlannerScreen.safe(reply)) return
         if (turns.size >= 4) turns.removeFirst()
         turns.addLast(Turn(intent.take(240), reply.take(240), app.take(160)))
     }

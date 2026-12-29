@@ -26,8 +26,8 @@ internal object UniversalCommands {
     private val emailWords = Regex("(?i)\\b(email|e-mail|mail)\\b|ईमेल|मेल|मसौदा")
     private val composeWords = Regex("(?i)\\b(draft|compose|write|likho|likhna|banao|bhej(?:o|do)?|send)\\b|लिख|बना|भेज")
     private val stopOrCommand = Regex("(?i)^\\s*(stop|ruk|ruko|bas|cancel|open|launch|kholo|रुको|बस|खोलो)\\b")
-    private val wifiTerms = listOf("wifi", "wi-fi", "wi fi", "वाईफाई", "वाई-फाई", "वाइफाइ", "வைஃபை", "விவைபை", "వైఫై")
-    private val bluetoothTerms = listOf("bluetooth", "ब्लूटूथ", "ப்ளூடூத்", "బ్లూటూత్")
+    private val wifiTerms = listOf("wifi", "wi-fi", "wi fi", "वाईफाई", "वाई-फाई", "वाइफाइ", "வைஃபை", "விவைபை", "వైఫై", "वाई फाय", "वायफाय", "ವೈಫೈ", "ವೈ-ಫೈ", "വൈഫൈ", "ওয়াইফাই", "વાઇફાઇ", "ਵਾਈਫਾਈ", "ୱାଇଫାଇ")
+    val bluetoothTerms = listOf("bluetooth", "ब्लूटूथ", "ப்ளூடூத்", "బ్లూటూత్", "ಬ್ಲೂಟೂತ್", "ബ്ലൂടൂത്ത്", "ব্লুটুথ", "બ્લૂટૂથ", "ਬਲੂਟੁੱਥ", "ବ୍ଲୁଟୁଥ୍")
 
     fun normalizeNoisy(text: String): String = text.trim().lowercase(Locale.ROOT)
         .replace(Regex("(?i)wifibnd(?=kr|kar)"), "wifi band ")
@@ -61,7 +61,7 @@ internal object UniversalCommands {
         if (tokens.any { it in setOf("off", "disable", "band", "bnd") } ||
             hasAny(value, listOf("turn off", "switch off", "बंद", "बन्द", "ஆஃப்", "அணை", "நிறுத்து", "ఆఫ్", "ఆపు", "બંધ", "বন্ধ", "ಆಫ್", "ನಿಲ್ಲಿಸು", "ഓഫ്", "നിർത്തു", "بند", "ਬੰਦ", "ବନ୍ଦ"))) return false
         if (tokens.any { it in setOf("on", "enable", "chalu", "chaalu") } ||
-            hasAny(value, listOf("turn on", "switch on", "चालू", "ચાલુ", "চালু", "ಚಾಲು", "ഓൺ", "ஆன்", "ఆన్", "ਚਾਲੂ", "ଚାଲು"))) return true
+            hasAny(value, listOf("turn on", "switch on", "चालू", "ચાલુ", "চালু", "ಚಾಲು", "ಆನ್", "ഓൺ", "ஆன்", "ఆన్", "ਚਾਲੂ", "ଚାଲು"))) return true
         return null
     }
 
@@ -72,7 +72,7 @@ internal object UniversalCommands {
         if (tokens.any { it in setOf("off", "disable", "band", "bnd") } ||
             hasAny(value, listOf("turn off", "switch off", "बंद", "बन्द", "ஆஃப்", "அணை", "ఆఫ్", "ఆపు", "બંધ", "বন্ধ", "ಆಫ್", "ഓಫ್", "بند", "ਬੰਦ", "ବନ୍ଦ"))) return false
         if (tokens.any { it in setOf("on", "enable", "chalu", "chaalu") } ||
-            hasAny(value, listOf("turn on", "switch on", "चालू", "ચાલુ", "চালু", "ಚಾಲು", "ഓൺ", "ஆன்", "ఆన్", "ਚਾਲੂ", "ಚಾಲು"))) return true
+            hasAny(value, listOf("turn on", "switch on", "चालू", "ચાલુ", "চালু", "ಚಾಲು", "ಆನ್", "ഓൺ", "ஆன்", "ఆన్", "ਚਾਲੂ", "ಚಾಲು"))) return true
         return null
     }
 
@@ -110,7 +110,7 @@ internal data class IndexedNode(
     val hint: String = "", val className: String = "", val parentId: String = "",
     val editable: Boolean = false, val clickable: Boolean = false, val scrollable: Boolean = false,
     val checkable: Boolean = false, val checked: Boolean? = null, val focused: Boolean = false,
-    val visible: Boolean = true, val enabled: Boolean = true,
+    val visible: Boolean = true, val enabled: Boolean = true, val selected: Boolean = false,
 ) {
     val labels: List<String> get() = listOf(text, description, hint).map { it.trim() }.filter { it.isNotEmpty() }
 }

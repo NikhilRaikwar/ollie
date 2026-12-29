@@ -33,6 +33,17 @@ internal object PlannerScreen {
         }.sortedByDescending { it.focused || it.editable || it.checkable }.take(60)
     }
 
+    fun changes(before: LiveScreen, after: LiveScreen): List<String> = buildList {
+        if (before.pkg != after.pkg) add("app")
+        if (before.window != after.window) add("window")
+        if (before.title != after.title) add("title")
+        if (before.keyboard != after.keyboard) add("keyboard")
+        if (before.dialog != after.dialog) add("dialog")
+        if (before.chooser != after.chooser) add("chooser")
+        if (before.loading != after.loading) add("loading")
+        if (before.editors.map { it.resourceId to it.focused } != after.editors.map { it.resourceId to it.focused }) add("editor")
+    }
+
     fun project(snapshot: JSONObject, goal: String, state: JSONObject, history: JSONArray): JSONArray {
         val screen = ScreenIndex.context(snapshot)
         val last = history.optJSONObject(history.length() - 1)
@@ -41,6 +52,7 @@ internal object PlannerScreen {
             .put("title_matches_goal", screen.title.isNotBlank() && goal.contains(screen.title, true))
             .put("focused_editor", screen.editors.any { it.focused }).put("keyboard", screen.keyboard)
             .put("dialog", screen.dialog).put("chooser", screen.chooser).put("loading", screen.loading)
+            .put("changed_since_last_step", last?.optJSONArray("screen_changes"))
             .put("previous_action", last?.optString("action")).put("verified", last?.optBoolean("verified")))
         val items = if (screen.chooser || Shield.active) emptyList() else select(screen.pkg, ScreenIndex.indexed(snapshot), goal)
         return JSONArray(items.map { n ->
@@ -48,7 +60,7 @@ internal object PlannerScreen {
                 .put("resource_id", n.resourceId.substringAfterLast('/')).put("className", n.className)
                 .put("text", n.text).put("contentDescription", n.description).put("hint", n.hint)
                 .put("editable", n.editable).put("clickable", n.clickable).put("scrollable", n.scrollable)
-                .put("checkable", n.checkable).put("checked", n.checked).put("focused", n.focused)
+                .put("selected", n.selected).put("checkable", n.checkable).put("checked", n.checked).put("focused", n.focused)
         })
     }
 }

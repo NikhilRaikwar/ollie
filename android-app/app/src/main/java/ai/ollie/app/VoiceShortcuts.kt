@@ -18,7 +18,14 @@ internal object VoiceShortcuts {
         val first = clean(prefix)
         val second = segment.trim()
         if (first.isEmpty() || second.startsWith(first, true) || FollowUp().stop(second)) return second
-        return "$first $second".trim()
+        if (first.equals(clean(second), true)) return second
+        val left = first.split(" ")
+        val right = second.split(" ")
+        // Realtime segments sometimes share a few words across a pause.
+        val shared = (minOf(left.size, right.size) downTo 1).firstOrNull { count ->
+            left.takeLast(count).joinToString(" ").equals(right.take(count).joinToString(" "), true)
+        } ?: 0
+        return (left + right.drop(shared)).joinToString(" ").trim()
     }
 
     fun video(text: String): Video? {
@@ -46,8 +53,9 @@ internal object VoiceShortcuts {
         val terms = query.lowercase().split(Regex("""[^\p{L}\p{M}\p{N}]+""")).filter {
             it.length >= 2 && it !in setOf("song", "music", "video", "gaana", "गाना", "official", "the")
         }.distinct()
-        val matched = terms.count { title.contains(it, true) }
-        if (terms.isEmpty() || matched * 2 < terms.size) return false
+        val titleWords = title.lowercase().split(Regex("""[^\p{L}\p{M}\p{N}]+""")).toSet()
+        val matched = terms.count { it in titleWords }
+        if (terms.isEmpty() || matched != terms.size) return false
         return metadata.containsMatchIn(title) || Regex("(?i)video_title|thumbnail|video_renderer|video_card").containsMatchIn(resource)
     }
 

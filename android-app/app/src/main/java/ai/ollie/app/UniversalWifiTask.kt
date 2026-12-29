@@ -6,7 +6,7 @@ import android.net.wifi.WifiManager
 import android.provider.Settings
 
 internal object WifiSelection {
-    private val wifi = Regex("""(?i)(?:\bwi[\s-]?fi\b|वाई[\s-]?फाई|वाइ[\s-]?फाइ|விவைபை|వైఫై|ವೈಫೈ|വൈഫൈ|વાઇફાઇ|ওয়াইফাই|ਵਾਈਫਾਈ|ୱାଇଫାଇ)""")
+    private val wifi = Regex("""(?i)(?:\bwi[\s-]?fi\b|वाई[\s-]?फाई|वाइ[\s-]?फाइ|वाई फाय|वायफाय|வைஃபை|விவைபை|వైఫై|ವೈಫೈ|വൈഫൈ|વાઇફાઇ|ওয়াইফাই|ਵਾਈਫਾਈ|ୱାଇଫାଇ)""")
     fun select(nodes: List<IndexedNode>): IndexedNode? {
         val byId = nodes.associateBy { it.id }
         return nodes.filter { node ->
@@ -26,7 +26,6 @@ internal object WifiSelection {
 }
 
 internal object BluetoothSelection {
-    private val bluetooth = listOf("bluetooth", "ब्लूटूथ", "ப்ளூடூத்", "బ్లూటూత్")
     fun select(nodes: List<IndexedNode>): IndexedNode? {
         val byId = nodes.associateBy { it.id }
         return nodes.filter { node ->
@@ -34,7 +33,7 @@ internal object BluetoothSelection {
             val labels = node.labels.toMutableList()
             var parent = byId[node.parentId]
             repeat(2) { parent?.let { labels += it.labels; parent = byId[it.parentId] } }
-            labels.any { label -> bluetooth.any { label.contains(it, ignoreCase = true) } }
+            labels.any { label -> UniversalCommands.bluetoothTerms.any { label.contains(it, ignoreCase = true) } }
         }.singleOrNull()
     }
 }

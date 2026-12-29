@@ -22,8 +22,12 @@ internal object WakePhrase {
 /** Require a short run of voice energy before an automatic capture can submit a turn. */
 internal class SpeechActivity {
     private var consecutiveMs = 0
+    private var floor = 180.0
     fun voiced(rms: Double, durationMs: Int): Boolean {
-        consecutiveMs = if (rms >= 450.0) consecutiveMs + durationMs else 0
+        if (!rms.isFinite()) return false
+        val threshold = maxOf(450.0, floor * 2.4)
+        if (rms < threshold) floor = (floor * 0.92 + rms * 0.08).coerceIn(100.0, 900.0)
+        consecutiveMs = if (rms >= threshold) consecutiveMs + durationMs else 0
         return consecutiveMs >= 120
     }
 }
@@ -50,6 +54,9 @@ internal class WakeGate {
         fun mayWake(busy: Boolean, playing: Boolean, recording: Boolean, media: Boolean,
                     now: Long, quietUntil: Long) =
             !busy && !playing && !recording && !media && now >= quietUntil
+
+        fun canInterrupt(busy: Boolean, waitingForReview: Boolean, pending: Boolean) =
+            busy && !waitingForReview && !pending
 
         fun followWithoutName(wake: Boolean, follow: Boolean, conversation: Boolean = false) = conversation || (!wake && follow)
     }

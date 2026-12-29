@@ -53,7 +53,8 @@ internal class VoiceCapture(
     private val lock = Any()
     private val pcm = ByteArrayOutputStream()
     private var heardSpeech = false
-    private var quietMs = 0
+    @Volatile private var quietMs = 0
+    private var voiceRevision = 0L
     @Volatile private var hadFinal = false
     // Accessed only on the main looper. Keep PCM intact until a complete turn is delivered.
     private var prefix = ""
@@ -77,14 +78,15 @@ internal class VoiceCapture(
         val previous = prefix
         val joined = VoiceShortcuts.join(previous, text)
         prefix = joined
-        val delay = TurnTiming.waitFor(joined, synchronized(lock) { quietMs })
+        val (silence, revision) = synchronized(lock) { quietMs to voiceRevision }
+        val delay = TurnTiming.waitFor(joined, silence)
         if (delay == 0L || finishing.get()) { listener.final(joined, language); return }
         listener.partial(joined)
         val commit = Runnable {
             if (!running.get()) return@Runnable
             if (!allowed()) { stop(); listener.unavailable(); return@Runnable }
             // New speech invalidates the tentative end. A missing final falls back to the entire PCM turn.
-            if (synchronized(lock) { heardSpeech && quietMs < 300 }) return@Runnable
+            if (synchronized(lock) { heardSpeech && (quietMs < 300 || voiceRevision != revision) }) return@Runnable
             listener.final(joined, language)
         }
         delayedFinal = commit
@@ -217,6 +219,7 @@ internal class VoiceCapture(
                         main.post { listener.streamStatus(false) }
                     }
                     if (voiced) {
+                        voiceRevision++
                         if (!heardSpeech) { heardSpeech = true; localStart = true }
                         quietMs = 0
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
@@ -238,6 +241,8 @@ internal class VoiceCapture(
                     break
                 }
             }
+        } catch (_: RuntimeException) {
+            main.post { if (running.get() && !finishing.get()) listener.unavailable() }
         } finally { releaseAudio() }
     }
 
@@ -252,7 +257,7 @@ internal class VoiceCapture(
 
     private fun emitFallback() {
         if (!running.compareAndSet(true, false)) return
-        val data = synchronized(lock) { if (heardSpeech) pcm.toByteArray() else ByteArray(0) }
+        val data = synchronized(lock) { if (heardSpeech && allowed()) pcm.toByteArray() else ByteArray(0) }
         socket?.cancel()
         runCatching { recorder?.stop() }
         if (data.isEmpty()) main.post { listener.unavailable() }

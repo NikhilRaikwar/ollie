@@ -39,10 +39,10 @@ object BackendClient {
         }
 
     fun goal(baseUrl: String, goal: String, language: String, style: String, generation: Long,
-             turns: JSONArray, requestedApp: String? = null, intentHint: String? = null, guideMode: Boolean = false,
+             turns: JSONArray, requestedApp: String? = null, intentHint: String? = null,
              callback: (Result<JSONObject>) -> Unit) = async(callback) {
         postJson("$baseUrl/api/agent-goal", JSONObject().put("goal", goal).put("language_code", language)
-            .put("language_style", style).put("generation_id", generation).put("guide_mode", guideMode)
+            .put("language_style", style).put("generation_id", generation)
             .put("turns", turns).put("requested_app", requestedApp).put("intent_hint", intentHint))
     }
 
@@ -62,7 +62,7 @@ object BackendClient {
         val state = goalState ?: JSONObject()
         val projected = PlannerScreen.project(snapshot, goal, state, stepHistory)
         check(!Shield.active && !ScreenPolicy.banking(currentPackage.orEmpty()))
-        postJson(
+        val result = postJson(
             "$baseUrl/api/agent-step",
             JSONObject()
                 .put("goal", goal)
@@ -73,6 +73,12 @@ object BackendClient {
                 .put("step_history", stepHistory)
                 .put("goal_state", state).put("generation_id", generation).put("guide_mode", guideMode),
         )
+        // Older servers omit answer_only. Never infer action success from their "done".
+        if (!result.has("answer_only") && result.optString("action") == "done" &&
+            !guideMode && stepHistory.length() == 0 && Outcome.question(goal)) {
+            result.put("answer_only", true)
+        }
+        result
     }
 
     fun transcribe(baseUrl: String, wav: ByteArray, callback: (Result<JSONObject>) -> Unit) = async(callback) {

@@ -24,6 +24,7 @@ android {
         applicationId = "ai.ollie.app"
         minSdk = 26
         targetSdk = 35
+        testInstrumentationRunner = "ai.ollie.app.DeviceChecks"
         versionCode = 4
         versionName = "1.1.0"
         buildConfigField("boolean", "OLLIE_BACKEND_URL_OVERRIDDEN", (backendUrlOverride != null).toString())

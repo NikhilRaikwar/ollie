@@ -36,7 +36,7 @@ internal class ScreenIndex {
             if (!privateField) node.hintText?.toString().orEmpty().take(300) else "",
             node.className?.toString().orEmpty(), parent, node.isEditable && !privateField, node.isClickable && !privateField,
             node.isScrollable, node.isCheckable, if (node.isCheckable) node.isChecked else null,
-            node.isFocused, node.isVisibleToUser, node.isEnabled,
+            node.isFocused, node.isVisibleToUser, node.isEnabled, node.isSelected,
         )
     }
 
@@ -72,7 +72,7 @@ internal class ScreenIndex {
                     .put("hint", item.hint).put("hintText", item.hint).put("className", item.className)
                     .put("editable", item.editable).put("clickable", item.clickable).put("scrollable", item.scrollable)
                     .put("checkable", item.checkable).put("checked", item.checked ?: JSONObject.NULL)
-                    .put("focused", item.focused).put("visible", item.visible).put("enabled", item.enabled)
+                    .put("selected", item.selected).put("focused", item.focused).put("visible", item.visible).put("enabled", item.enabled)
                     .put("bounds", JSONArray().put(bounds.left).put(bounds.top).put(bounds.right).put(bounds.bottom)))
                 childParent = id
             }
@@ -165,7 +165,7 @@ internal class ScreenIndex {
                     n.optString("parent_id"), n.optBoolean("editable"), n.optBoolean("clickable"),
                     n.optBoolean("scrollable"), n.optBoolean("checkable"),
                     if (n.isNull("checked")) null else n.optBoolean("checked"), n.optBoolean("focused"),
-                    n.optBoolean("visible", true), n.optBoolean("enabled", true))
+                    n.optBoolean("visible", true), n.optBoolean("enabled", true), n.optBoolean("selected"))
             }
         }
 
@@ -173,10 +173,10 @@ internal class ScreenIndex {
             if (snapshot == null) return ""
             val time = Regex("""\b\d{1,2}:\d{2}(:\d{2})?\b""")
             val labels = indexed(snapshot).map { n ->
-                listOf(n.resourceId, n.className, n.text, n.description, n.hint, n.checked.toString(), n.focused.toString())
+                listOf(n.resourceId, n.className, n.text, n.description, n.hint, n.checked.toString(), n.focused.toString(), n.selected.toString())
                     .joinToString("|").lowercase().replace(time, "<time>")
             }.sorted().joinToString("\n")
-            return snapshot.optString("package") + "|" + snapshot.optString("window") + "|" + labels.hashCode()
+            return snapshot.optString("package") + "|" + snapshot.optInt("window_id", -1) + "|" + snapshot.optString("activity") + "|" + labels.hashCode()
         }
     }
 }

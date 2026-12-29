@@ -21,6 +21,23 @@ internal class Conversation(private val clock: () -> Long = { System.nanoTime() 
         if (turns.size >= 4) turns.removeFirst()
         turns.addLast(Turn(intent.take(240), reply.take(240), app.take(160)))
     }
+    fun resolve(text: String, foreground: String): String {
+        expire()
+        val last = turns.lastOrNull()?.takeIf { it.app == foreground } ?: return text
+        val phrase = text.trim().trimEnd('.', '!', '।').lowercase()
+        if (foreground == "com.google.android.youtube") {
+            if (phrase in setOf("play it", "play that", "isko chalao", "इसे चलाओ", "पहला चलाओ")) {
+                val video = VoiceShortcuts.video(last.intent) ?: return text
+                return "YouTube play " + video.query
+            }
+            if (Regex("^(?:play|search|चलाओ|खोजो) .+").matches(phrase) &&
+                !Guard.blocked(text) && !Guard.confirm(text) && !Execution.moreThanLaunch(phrase.substringAfter(' '))) {
+                return "YouTube $text"
+            }
+        }
+        return text
+    }
+
     fun json(): JSONArray {
         expire()
         return JSONArray(turns.map { JSONObject().put("intent", it.intent).put("reply", it.reply).put("app", it.app) })

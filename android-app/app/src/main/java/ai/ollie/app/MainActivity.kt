@@ -148,7 +148,9 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
     val activity = context as ComponentActivity
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     val backendUrl = BuildConfig.OLLIE_BACKEND_BASE_URL.trimEnd('/')
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val screenshotRequested = activity.intent.getBooleanExtra("explain_screenshot", false)
+    var tab by rememberSaveable { mutableIntStateOf(if (screenshotRequested) 1 else 0) }
+    var offerScreenshot by rememberSaveable { mutableStateOf(screenshotRequested) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var legalPage by rememberSaveable { mutableStateOf<LegalPage?>(null) }
     BackHandler(enabled = legalPage != null || settingsOpen || tab != 0) {
@@ -275,6 +277,25 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
     val documentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) loadDocument(context, uri, { name, mime, bytes -> processDocument(name, mime, bytes) }, { scanStatus = it })
     }
+    val screenshotPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !Shield.active) loadDocument(context, uri, { name, mime, bytes ->
+            if (!Shield.active && mime in setOf("image/png", "image/jpeg")) {
+                scanFocus = "next_step"
+                processDocument(name, mime, bytes)
+            }
+        }, { scanStatus = it })
+    }
+    if (offerScreenshot) AlertDialog(
+        onDismissRequest = { offerScreenshot = false },
+        title = { Text("Explain one screenshot?") },
+        text = { Text("Choose a cropped screenshot of a public screen. Ollie sends only the image you pick to Sarvam Document AI for a suggested next step. No automatic taps. Leave out chats, banking, passwords and verification codes.") },
+        dismissButton = { TextButton(onClick = { offerScreenshot = false }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = {
+            offerScreenshot = false
+            if (!Shield.active) screenshotPicker.launch(arrayOf("image/png", "image/jpeg"))
+            else scanStatus = "Screen help is paused for banking."
+        }) { Text("Choose screenshot") } }
+    )
     val scanFile = java.io.File(context.cacheDir, "scans/camera.jpg")
     fun scanUri() = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".scans", scanFile)
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
@@ -379,6 +400,7 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                     scanFile.parentFile?.mkdirs()
                     cameraLauncher.launch(scanUri())
                 }.onFailure { scanStatus = "Camera unavailable. Choose a photo instead." } },
+                onScreenshot = { offerScreenshot = true },
                 onUpload = { documentLauncher.launch(arrayOf("application/pdf", "image/png", "image/jpeg")) },
                 onListen = { documentResult?.let(::readSummary) },
             )
@@ -761,7 +783,7 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
 
 private const val privacyPolicy = """Ollie checks GitHub for new releases on startup at most twice a day, or when you request a check. Feedback you choose to send is delivered to the developer through Resend. Do not include sensitive information.
 
-Ollie is a voice-first phone helper. It uses your microphone after you tap Ollie and during optional eight-second follow-ups. Optional wake listening checks for “Hey Ollie” or “Ollie” on device while idle. It pauses during replies and media playback. In wake mode, each command requires the wake phrase. Wake audio stays local. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
+Ollie is a voice-first phone helper. It uses your microphone after you tap Ollie and during optional eight-second follow-ups. Optional wake listening checks for “Hey Ollie” or “Ollie” on device while idle and, with Conversation mode enabled, during tasks. It pauses during replies and media playback. Conversation mode allows eight-second follow-ups without a wake phrase. Wake audio stays local. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
 
 When you ask Ollie to help with another app, Ollie may send a compact snapshot of visible screen controls to its backend so it can identify the next step. Password and OTP fields are redacted when Android exposes those labels. Ollie checks foreground app identity to hide the overlay and stop tasks in recognized banking apps. It does not collect their screen contents. Recognized banking screens or Pause for UPI / Banking stop the bubble and ask Android to disable Ollie screen helper. Only you can turn it back on in Settings.
 
@@ -804,6 +826,7 @@ private fun ScanExplainScreen(
     status: String,
     onCamera: () -> Unit,
     onUpload: () -> Unit,
+    onScreenshot: () -> Unit,
     reading: Boolean,
     onListen: () -> Unit,
 ) {
@@ -823,6 +846,9 @@ private fun ScanExplainScreen(
                 }
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     quickActions.forEach { (label, id) -> FilterChip(enabled = !busy, selected = focus == id, onClick = { onFocus(id) }, label = { Text(label) }) }
+                }
+                TextButton(onClick = onScreenshot, enabled = !busy && !Shield.active) {
+                    Text("Explain a screenshot")
                 }
                 TextButton(onClick = onPickLanguage, enabled = !busy) {
                     Icon(Icons.Default.Language, null, tint = DeepBlue)

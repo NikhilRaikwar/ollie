@@ -3,10 +3,21 @@ package ai.ollie.app
 /** Explicit requests concerning only the current field, never instructions to launch or submit. */
 internal data class DraftEdit(val literal: String? = null, val rewrite: String? = null) {
     companion object {
-        private val dictate = Regex("""(?is)^(?:please\s+)?(?:(?:yahan|yaha|here|यहाँ|यहां|isme|इसमें)\s+)?(?:type|write|likh(?:o)?|लिखो?|टाइप)(?:\s+(?:de|do|karo|kar do|kar de|kr do|kr de|कर दो|कर दे|करो|दे|दो))?(?:\s+(?:ki|कि))?[\s,:]+(.+)$""")
+        private val dictate = Regex("""(?is)^(?:please\s+)?(?:(?:yahan|yaha|here|यहाँ|यहां|isme|इसमें)\s+)?(?:type|write|likh(?:o)?|लिखो?|टाइप|लिहा|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲେଖ)(?:\s+(?:de|do|karo|kar do|kar de|kr do|kr de|कर दो|कर दे|करो|दे|दो))?(?:\s+(?:ki|कि))?[\s,:]+(.+)$""")
         private val change = Regex("""(?i)^(?:(?:please|make|it|this|this message|translate|to|into|isko|ise|thoda|इसे|इसको|थोड़ा|और|more|in)\s+)*(english|अंग्रेज़ी|अंग्रेजी|इंग्लिश|professional|प्रोफेशनल|प्रोफ़ेशनल|short(?:er|en)?|छोटा|शॉर्ट)(?:\s+(?:me|mein|kar|kr|do|de|bana|karo|कर|में|दे|दो|बना|करो|it|this|please))*[.!?।]*$""")
         fun parse(raw: String): DraftEdit? {
             val value = raw.trim()
+            val regional = value.trimEnd('।', '.', '!', '?')
+            val localized = when (regional) {
+                "इंग्रजीत कर", "ஆங்கிலத்தில் மாற்று", "ఇంగ్లీషులోకి మార్చు", "ইংরেজিতে করো", "અંગ્રેજીમાં કરો",
+                "ಇಂಗ್ಲಿಷ್‌ಗೆ ಬದಲಿಸಿ", "ഇംഗ്ലീഷിലാക്കൂ", "ਅੰਗਰੇਜ਼ੀ ਵਿੱਚ ਕਰੋ", "ଇଂରାଜୀରେ କର" -> "Translate it to English."
+                "लहान कर", "சுருக்கவும்", "చిన్నగా చేయి", "ছোট করো", "ટૂંકું કરો", "ಚಿಕ್ಕದಾಗಿ ಮಾಡಿ",
+                "ചുരുക്കൂ", "ਛੋਟਾ ਕਰੋ", "ଛୋଟ କର" -> "Shorten it, preserving its language."
+                "औपचारिक करा", "முறையாக மாற்று", "అధికారికంగా మార్చు", "আনুষ্ঠানিক করো", "ઔપચારિક બનાવો",
+                "ಔಪಚಾರಿಕವಾಗಿ ಮಾಡಿ", "ഔപചാരികമാക്കൂ", "ਰਸਮੀ ਬਣਾਓ", "ଔପଚାରିକ କର" -> "Make it professional, preserving its language."
+                else -> null
+            }
+            if (localized != null) return DraftEdit(rewrite = localized)
             change.matchEntire(value)?.let {
                 val instruction = when (it.groupValues[1].lowercase()) {
                     "professional", "प्रोफेशनल", "प्रोफ़ेशनल" -> "Make it professional, preserving its language."

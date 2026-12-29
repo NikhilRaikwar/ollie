@@ -140,7 +140,7 @@ internal fun VoiceControls(running: Boolean,
     }
     if (explain) AlertDialog(onDismissRequest = { explain = false },
         title = { Text("Say “$phrase” to start") },
-        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Conversation mode allows 8-second follow-ups without the name. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
+        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Conversation mode allows 8-second follow-ups without the name. With Conversation mode on, say “Hey Ollie” to interrupt a task. During replies, tap the bubble to interrupt. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
         confirmButton = { TextButton(onClick = {
             explain = false
             permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE))

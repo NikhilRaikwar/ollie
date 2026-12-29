@@ -68,6 +68,19 @@ internal suspend fun OllieAccessibilityService.verifyAction(
         }
         return true
     }
+    if (action == "tap" && before != null && old?.checkable != true) {
+        val label = plan.optString("target_text")
+        val launch = plan.optString("expected_launch").takeIf { it.isNotBlank() && it != "null" }
+        if (launch != null) return awaitScreen(6000) { liveScreen().matchesLaunch(launch) }
+        if (plan.optBoolean("is_terminal") || Outcome.document(label)) {
+            val initial = ScreenIndex.context(before)
+            return awaitScreen(6500) {
+                val snapshot = snapshotActiveWindow()
+                ScreenIndex.signature(snapshot) != previous &&
+                    Outcome.reached(label, initial, ScreenIndex.context(snapshot), ScreenIndex.indexed(snapshot))
+            }
+        }
+    }
     val verified = awaitScreen(if (action in setOf("open_app", "open_url", "search_youtube", "web_search")) 12000 else 6000) {
         if (action == "open_app" && expectedPackage != null)
             return@awaitScreen snapshotActiveWindow().optString("package") == expectedPackage

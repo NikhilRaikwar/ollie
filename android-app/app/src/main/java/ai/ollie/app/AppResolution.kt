@@ -72,6 +72,12 @@ internal class AppResolution(private val context: Context) {
         return launchers().filter { app -> UniversalCommands.appMention(clean, listOf(app.label)) != null }
     }
 
+    fun browser(pkg: String): Boolean {
+        if (pkg.isBlank() || pkg == "null") return false
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).setPackage(pkg)
+        return pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+    }
+
     fun emailHandlers(): Set<String> = pm.queryIntentActivities(
         Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")), PackageManager.MATCH_DEFAULT_ONLY
     ).map { it.activityInfo.packageName }.toSet()

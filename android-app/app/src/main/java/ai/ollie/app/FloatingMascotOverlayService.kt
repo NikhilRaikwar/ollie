@@ -115,17 +115,24 @@ class FloatingMascotOverlayService : Service() {
         getSystemService(android.media.AudioManager::class.java).isMusicActive
     }.getOrDefault(true)
 
+    private fun canInterruptByName() = voicePrefs.getBoolean("conversation", false) &&
+        WakeGate.canInterrupt(taskBusy && guidedNext == null, contactSheet != null, pendingAction != null || confirmationView != null)
+
     private val wakeListener by lazy {
         WakeListener(this, enabled = { isRunning && !wakePaused && voicePrefs.getBoolean("wake", false) }, allowed = {
             isRunning && !wakePaused && voicePrefs.getBoolean("wake", false) &&
                 confirmationView == null && contactSheet == null && pendingAction == null &&
-                WakeGate.mayWake(taskBusy && guidedNext == null, speaking || streamPlayback != null ||
+                WakeGate.mayWake(taskBusy && guidedNext == null && !canInterruptByName(), speaking || streamPlayback != null ||
                     audioPlayer != null || awaitingAudio, voiceCapture != null || voiceTurnActive,
                     mediaPlaying(), now(), micLockedUntil) && safeMic(true)
-        }, strict = { voicePrefs.getBoolean("strict_wake", true) }, wake = { command ->
+        }, strict = { taskBusy || voicePrefs.getBoolean("strict_wake", true) }, wake = { command ->
+            if (canInterruptByName()) cancelCurrentTask(clearContext = false, log = false)
             taskCancelled = false
             if (command.isBlank()) startRecording(auto = true, named = true)
-            else beginTranscript(command, "unknown")
+            else {
+                val origin = OllieAccessibilityService.current()?.liveScreen()
+                if (!Shield.active) beginTranscript(command, "unknown", origin?.editor()?.let { DraftTarget(origin, it) })
+            }
         }, unavailable = {
             android.widget.Toast.makeText(this, "Offline wake unavailable. Tap Ollie to talk.", android.widget.Toast.LENGTH_LONG).show()
         })
@@ -291,6 +298,15 @@ class FloatingMascotOverlayService : Service() {
         }
         menu = menuView
         addMenuItem(menuView, "Read this screen") { menuView.visibility = View.GONE; readScreen() }
+        addMenuItem(menuView, "Explain a screenshot") {
+            menuView.visibility = View.GONE
+            val access = OllieAccessibilityService.current()
+            if (Shield.active || access == null || !access.mayAct() ||
+                access.liveScreen().pkg.isBlank()) return@addMenuItem
+            cancelCurrentTask(log = false)
+            startActivity(Intent(this, MainActivity::class.java).putExtra("explain_screenshot", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
+        }
         addMenuItem(menuView, "Toggle Show Me mode") {
             val prefs = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
             val enabled = !prefs.getBoolean("show_me", false)
@@ -505,6 +521,7 @@ class FloatingMascotOverlayService : Service() {
                 session?.stop()
                 voiceCapture = null
                 voiceTurnActive = false
+                if (!safeMic(auto)) { cancelCurrentTask(log = false); return }
                 if (text.isBlank()) { setTaskBusy(false); setState("Ready"); return }
                 beginTranscript(text, language, dictationOrigin)
             }
@@ -517,7 +534,10 @@ class FloatingMascotOverlayService : Service() {
                 setState("Understanding…")
                 val generation = taskGeneration
                 BackendClient.transcribe(baseUrl, wav) { result ->
-                    if (generation != taskGeneration) return@transcribe
+                    if (generation != taskGeneration || taskCancelled || !safeMic(auto)) {
+                        if (generation == taskGeneration) cancelCurrentTask(log = false)
+                        return@transcribe
+                    }
                     result.onSuccess { beginTranscript(it.optString("transcript"), it.optString("language_code", "unknown"), dictationOrigin) }
                         .onFailure { setTaskBusy(false); setState("Could not hear the request") }
                 }
@@ -588,7 +608,10 @@ class FloatingMascotOverlayService : Service() {
         }
         if (advance != null) cancelCurrentTask(clearContext = false, log = false)
         lastSpoken = ""
-        val goal = text.trim().trimEnd('।', '.', '!', '?').replace(
+        val foreground = OllieAccessibilityService.current()?.liveScreen()?.pkg.orEmpty()
+        if (Shield.active) return
+        val contextual = conversation.resolve(text, foreground)
+        val goal = contextual.trim().trimEnd('।', '.', '!', '?').replace(
             Regex("""(?i)^(?:please +)?(?:open|launch|start) +(?:yt|you ?tube|यूट्यूब) +(?:and |aur )?(?=play |search |चलाओ|खोज)"""),
             "YouTube "
         )
@@ -674,6 +697,10 @@ class FloatingMascotOverlayService : Service() {
             val correction = conversation.chat.correction(goal, now())
             val excluded = if (correction != null) conversation.chat.selected else null
             val request = correction ?: ChatMemory.openChat(goal) ?: VoiceShortcuts.contact(goal)
+            if (request != null && !contacts.lookupEnabled()) {
+                recover("Enable contact lookup in Ollie Settings or open the chat yourself.", "सेटिंग में संपर्क की अनुमति दें या चैट खुद खोलें।")
+                return
+            }
             if (request != null && contacts.lookupEnabled()) {
                 conversation.chat.review(request, now())
                 currentGoal = if (request.draft != null) "WhatsApp chat" else "Review contact"
@@ -847,7 +874,7 @@ class FloatingMascotOverlayService : Service() {
             currentLanguage == "en-IN" -> english
             english.contains("tap Send") -> words.draft
             english.contains("choose", true) -> words.choose
-            else -> words.retry
+            else -> TurnFeedback.recover(currentLanguage, english)
         }
         val reason = if (safeRetry && !message.contains(words.again, true)) "$message · ${words.again}" else message
         setState(reason)
@@ -865,7 +892,8 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         if (!ChatMemory.identifiable(screen) || !PlannerScreen.safe(field.text) ||
-            (edit.rewrite != null && !conversation.chat.allows(screen, field.text, now())) ||
+            (ChatMemory.chat(screen.pkg) && origin == null) ||
+            !conversation.chat.allows(screen, field.text, now()) ||
             (origin != null && origin.match(screen) == null)) {
             recover("The chat or draft changed. Please repeat the edit.", "चैट या ड्राफ्ट बदल गया। बदलाव फिर से बोलें।")
             return
@@ -958,6 +986,11 @@ class FloatingMascotOverlayService : Service() {
         val pinned = goalState?.targetPackage
         if (taskCancelled || generation != taskGeneration || Shield.active) return
         val access = OllieAccessibilityService.current()
+        if (access != null && snapshot.optString("package").isBlank()) {
+            setTaskBusy(false)
+            setState("Open an unlocked, non-private screen first")
+            return
+        }
         if (access != null && ScreenIndex.context(snapshot).chooser) {
             coordinator.observe(generation) {
                 if (awaitDestination(access, pinned, goalState?.targetApp ?: "app", generation)) {
@@ -978,7 +1011,7 @@ class FloatingMascotOverlayService : Service() {
             result.onSuccess { plan ->
                 val accepted = keepCallGoalInItsApp(plan)
                 acceptPlan(accepted, history, 0, null)
-            }.onFailure { setTaskBusy(false); setState("Could not understand the request") }
+            }.onFailure { recover("Check your connection and try again.", "इंटरनेट जाँचकर फिर बोलें।") }
         }
     }
 
@@ -987,6 +1020,18 @@ class FloatingMascotOverlayService : Service() {
         val acceptedPlan = keepCallGoalInItsApp(plan)
         val label = acceptedPlan.optString("target_text")
         val tap = acceptedPlan.optString("action") == "tap"
+        val pinned = goalState?.targetPackage
+        if (pinned != null && acceptedPlan.optString("action") in setOf("web_search", "open_url", "search_youtube")) {
+            val compatible = when (acceptedPlan.optString("action")) {
+                "search_youtube" -> pinned == "com.google.android.youtube"
+                else -> AppResolution(this).browser(pinned)
+            }
+            if (!compatible) {
+                recover("Stay in the requested app and try again.", "उसी ऐप में रहकर फिर से बोलें।")
+                return
+            }
+            if (pinned != "com.google.android.youtube") acceptedPlan.put("package_name", pinned)
+        }
         if (tap && ScreenPolicy.isSend(label)) {
             recover("Review the draft and tap Send yourself.", "ड्राफ्ट देख लें और भेजने के लिए खुद Send दबाएँ।")
             return
@@ -1064,6 +1109,22 @@ class FloatingMascotOverlayService : Service() {
     private fun continuePlan(plan: JSONObject, steps: JSONArray, step: Int, visualized: Boolean = false) {
         if (taskCancelled || Shield.active) return
         val action = plan.optString("action")
+        val targetLabel = plan.optString("target_text").orEmpty()
+        if (action == "tap" && Outcome.requestedTab(currentGoal, targetLabel)) plan.put("is_terminal", true)
+        if (action == "tap" && Outcome.document(targetLabel) && steps.length() > 0) {
+            // Older servers don't mark the final Files result as terminal. Only
+            // accept a matching submitted search, then require live viewer evidence.
+            val search = steps.optJSONObject(steps.length() - 1)
+            val query = search?.takeIf { it.optBoolean("verified") && it.optString("action") == "type" }
+                ?.optString("input_text").orEmpty()
+            if (query.isNotBlank()) {
+                if (!Outcome.searchedDocument(targetLabel, query)) {
+                    recover("Please check the file name before opening.", "फ़ाइल खोलने से पहले नाम जाँच लें।")
+                    return
+                }
+                plan.put("is_terminal", true)
+            }
+        }
         if (action == "open_app" && Execution.moreThanLaunch(currentGoal)) plan.put("is_terminal", false)
         if (taskShowMe && action in setOf("home", "open_app", "open_url", "web_search", "search_youtube", "back")) {
             recover("Open the requested screen and say try again.", "पहले वह स्क्रीन खोलें और ‘फिर से’ बोलें।")
@@ -1175,6 +1236,8 @@ class FloatingMascotOverlayService : Service() {
             val generation = taskGeneration
             val clickVersion = service.lastClick?.sequence ?: 0L
             val id = plan.optString("target_node_id")
+            if (goalState?.targetApp?.equals(targetLabel, true) == true &&
+                !Execution.moreThanLaunch(currentGoal)) plan.put("expected_launch", goalState?.targetPackage)
             showSpotlight(bounds)
             setTaskBusy(true)
             setState("Tap the blue ring")
@@ -1302,7 +1365,13 @@ class FloatingMascotOverlayService : Service() {
                             val query = plan.optString("query")
                             if (youtube && target != null) nodes.any { node ->
                                 node.labels.any { it.equals(query, true) || VoiceShortcuts.videoResult(it, node.resourceId, query) }
-                            } else windowKey(screen) != windowKey(before) && screen.optString("package") != packageName
+                            } else {
+                                val pkg = screen.optString("package")
+                                val requested = plan.optString("package_name").takeUnless { it.isBlank() || it == "null" }
+                                pkg != packageName && (requested == null || requested == pkg ||
+                                    packageManager.getLaunchIntentForPackage(requested) == null) &&
+                                    Outcome.browser(nodes, action, plan.optString("url"), query)
+                            }
                         }
                     }
                     else -> service.verifyAction(plan, before, expectedPackage, clickVersion, expectedBounds)
@@ -1342,6 +1411,7 @@ class FloatingMascotOverlayService : Service() {
             stopAudio()
         }
         val action = plan.optString("action")
+        if (taskCancelled || Shield.active) return
         goalState?.completedSubgoals?.add("step_${step + 1}")
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text"))
             .put("input_text", if (plan.optBoolean("submit_search")) plan.optString("input_text") else "")
@@ -1356,7 +1426,12 @@ class FloatingMascotOverlayService : Service() {
             } else {
                 setTaskBusy(false)
                 setState("All set")
-                speakText(GoalPhrases.completion(currentGoal, currentLanguage, currentLanguageStyle), taskGeneration)
+                val reply = if (action == "open_app" && currentLanguage in setOf("hi-IN","en-IN")) {
+                    val label = plan.optString("target_text").takeIf { it.isNotBlank() && it != "null" }
+                        ?: goalState?.targetApp
+                    label?.let { if (currentLanguage == "hi-IN") "$it खुल गया।" else "$it is open." }
+                } else null
+                speakText(reply ?: GoalPhrases.completion(currentGoal, currentLanguage, currentLanguageStyle), taskGeneration)
             }
             return
         }
@@ -1375,6 +1450,8 @@ class FloatingMascotOverlayService : Service() {
             }
             val activeService = OllieAccessibilityService.current()
             if (activeService == null) { setTaskBusy(false); setState("Turn on access"); return@waitForWindowChange }
+            if (before != null) steps.optJSONObject(steps.length() - 1)?.put("screen_changes",
+                JSONArray(PlannerScreen.changes(ScreenIndex.context(before), ScreenIndex.context(nextSnapshot))))
             BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot, steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation, taskShowMe) { result ->
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
@@ -1434,7 +1511,7 @@ class FloatingMascotOverlayService : Service() {
 
     private fun playFirstThenFinish(generation: Long, attempt: Int, query: String) {
         handler.postDelayed({
-            if (generation != taskGeneration || taskCancelled) return@postDelayed
+            if (generation != taskGeneration || taskCancelled || Shield.active) return@postDelayed
             val youtube = OllieAccessibilityService.current()
             if (youtube != null && runCatching { youtube.tapFirstYoutubeResult(query) }.getOrDefault(false)) {
                 coordinator.observe(generation) {
@@ -1443,7 +1520,7 @@ class FloatingMascotOverlayService : Service() {
                         Execution.playing(screen.optString("package"), ScreenIndex.indexed(screen), query,
                             getSystemService(android.media.AudioManager::class.java).isMusicActive)
                     }
-                    if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
+                    if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
                     setTaskBusy(false)
                     if (!player) { recover("Please check playback in YouTube.", "यूट्यूब पर वीडियो जाँच लें।"); return@observe }
                     finishedReply = true
@@ -1541,7 +1618,7 @@ class FloatingMascotOverlayService : Service() {
                         setState("All set")
                         addActivity("Opened WhatsApp", if (draft.isEmpty()) "Chat checked" else "Review the draft before sending")
                         speakText(if (draft.isEmpty()) {
-                            if (currentLanguage == "hi-IN") "चैट खुल गई।" else "Chat opened."
+                            TurnFeedback.opened(currentLanguage)
                         } else TurnLanguage.forCode(currentLanguage).draft, generation)
                     }
                 }
@@ -1740,8 +1817,14 @@ class FloatingMascotOverlayService : Service() {
         if (taskBusy || speaking || awaitingAudio || voiceCapture != null || streamPlayback != null || recorder != null) return
         taskCancelled = false
         val snapshot = OllieAccessibilityService.current()?.snapshotActiveWindow()
-        if (snapshot == null) {
+        if (snapshot == null || snapshot.optString("package").isBlank() || Shield.active) {
             setState("Turn on access")
+            return
+        }
+        if (PlannerScreen.select(snapshot.optString("package"), ScreenIndex.indexed(snapshot),
+                "Read this screen aloud").none { !it.editable && it.labels.isNotEmpty() }) {
+            recover("No readable labels. Long press Ollie and choose Explain a screenshot.",
+                "लेबल नहीं दिखे। ओली को दबाकर रखें और स्क्रीनशॉट का विकल्प चुनें।")
             return
         }
         setTaskBusy(true)
@@ -2082,6 +2165,8 @@ class FloatingMascotOverlayService : Service() {
                 if (query.isBlank() || query == "null") return false
                 val url = if (action == "search_youtube") "https://www.youtube.com/results?search_query=${Uri.encode(query)}" else "https://www.google.com/search?q=${Uri.encode(query)}"
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    if (action == "web_search") plan.optString("package_name")
+                        .takeIf { AppResolution(this@FloatingMascotOverlayService).browser(it) }?.let(::setPackage)
                     if (action == "search_youtube" && packageManager.getLaunchIntentForPackage("com.google.android.youtube") != null) setPackage("com.google.android.youtube")
                 }
             }

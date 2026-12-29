@@ -27,7 +27,7 @@ internal class ChatMemory {
         return now < expires && destination == Triple(screen.pkg, screen.window, screen.title) && draft == value
     }
     fun correction(text: String, now: Long): VoiceShortcuts.ContactRequest? {
-        val match = Regex("""(?i)^(?:(?:nahi|nahin|no|नहीं)[, ]+)?(?:dusre|doosre|dusra|दूसरे|दूसरा|the other|other) (.+?)(?: ko| को)?$""").matchEntire(text.trim()) ?: return null
+        val match = Regex("""(?i)^(?:(?:nahi|nahin|no|नहीं|नको|नाही|ಇಲ್ಲ|അല്ല|இல்லை|కాదు|না|ના|ਨਹੀਂ|ନା)[, ]+)?(?:dusre|doosre|dusra|दूसरे|दूसरा|the other|other|दुसरा|दुसरे|இன்னொரு|మరొక|অন্য|બીજા|ಬೇರೆ|മറ്റേ|ਦੂਜੇ|ଅନ୍ୟ) (.+?)(?: ko| को)?$""").matchEntire(text.trim()) ?: return null
         return request?.takeIf { now < expires }?.copy(name = match.groupValues[1].trim())
     }
     fun clear() { request = null; selected = null; draft = null; expires = 0; destination = null }

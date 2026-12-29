@@ -241,7 +241,11 @@ class OllieAccessibilityService : AccessibilityService() {
             "type" -> {
                 val field = target ?: return false
                 if (!field.isEditable || field.protectedControl()) return false
+                // Generic planning can search chats but cannot insert messages into a guessed recipient.
+                if (ChatMemory.chat(field.packageName?.toString().orEmpty()) &&
+                    !listOf(field.viewIdResourceName, field.hintText).any { it.toString().contains("search", true) }) return false
                 val input = plan.optString("input_text").takeUnless { it == "null" } ?: return false
+                if (!PlannerScreen.safe(input)) return false
                 field.performAction(
                     AccessibilityNodeInfo.ACTION_SET_TEXT,
                     Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, input) },

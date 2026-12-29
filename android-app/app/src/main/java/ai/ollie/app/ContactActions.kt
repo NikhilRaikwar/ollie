@@ -20,6 +20,10 @@ internal class ContactActions(private val context: Context) {
 
     fun find(name: String): List<Match> {
         if (!lookupEnabled()) return emptyList()
+        return ChatMemory.candidates(name).flatMap(::lookup).distinctBy { it.number }.sortedByDescending { it.name.equals(name, true) }
+    }
+
+    private fun lookup(name: String): List<Match> {
         val uri = Uri.withAppendedPath(Phone.CONTENT_FILTER_URI, Uri.encode(name))
         val found = mutableListOf<Match>()
         context.contentResolver.query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)?.use { rows ->
@@ -41,7 +45,7 @@ internal class ContactActions(private val context: Context) {
         return launch(Intent(action, Uri.fromParts("tel", person.number, null)))
     }
 
-    fun draft(person: Match, message: String, app: String): Boolean {
+    fun openChat(person: Match, app: String): Boolean {
         if (!lookupEnabled() || app !in setOf("com.whatsapp", "com.whatsapp.w4b")) return false
         val number = when {
             person.number.startsWith("+") -> person.number.drop(1)
@@ -50,7 +54,7 @@ internal class ContactActions(private val context: Context) {
             else -> return false
         }
         val url = Uri.Builder().scheme("https").authority("wa.me").appendPath(number)
-            .appendQueryParameter("text", message).build()
+            .build()
         return launch(Intent(Intent.ACTION_VIEW, url).setPackage(app))
     }
 

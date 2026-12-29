@@ -41,7 +41,7 @@ internal object ScreenPolicy {
     fun privateWindow(name: String) = protectedLabel(name) || privateClass.containsMatchIn(name)
 
     private val cloneLabel = Regex("(?i)whatsapp|instagram|telegram|व्हाट्स|इंस्टाग्राम")
-    private val chooserHint = Regex("""(?i)resolveractivity|chooseractivity|doubleinstance|multiappchooser|dualappchooser|appclonechooser|choose (?:an |the )?app|open with|complete action using|select (?:an )?app|select (?:a )?clone|ऐप चुनें|इससे खोलें""")
+    private val chooserHint = Regex("""(?i)resolveractivity|chooseractivity|dualappresolver|multiappresolver|cloneappchooser|doubleappactivity|multiappactivity|appcloneactivity|choose an instance|doubleinstance|multiappchooser|dualappchooser|appclonechooser|choose (?:an |the )?app|open with|complete action using|select (?:an )?app|select (?:a )?clone|ऐप चुनें|इससे खोलें""")
     fun chooser(pkg: String, window: String, labels: List<String>): Boolean {
         if (chooserHint.containsMatchIn(window) || chooserHint.containsMatchIn(pkg) ||
             pkg == "com.android.intentresolver") return true

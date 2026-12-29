@@ -6,6 +6,8 @@ import java.util.UUID
 
 internal data class Turn(val intent: String, val reply: String, val app: String)
 internal class Conversation {
+    val chat = ChatMemory()
+    fun clear() { turns.clear(); chat.clear() }
     val turns = ArrayDeque<Turn>()
     fun remember(intent: String, reply: String, app: String) {
         if (!PlannerScreen.safe(intent) || !PlannerScreen.safe(reply)) return

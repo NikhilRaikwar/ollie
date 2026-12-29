@@ -137,9 +137,12 @@ internal class ScreenIndex {
 
     companion object {
         private val titleId = Regex("(?i)conversation_contact_name|conversation_title|thread_title|chat_title|action_bar_title|toolbar_title|user_name|contact_name|recipient_name|^title$")
-        private fun title(nodes: List<IndexedNode>) = nodes.firstOrNull {
-            !it.editable && it.text.isNotBlank() && titleId.containsMatchIn(it.resourceId.substringAfterLast('/'))
-        }?.text.orEmpty()
+        private fun title(nodes: List<IndexedNode>): String {
+            val titles = nodes.filter { !it.editable && titleId.containsMatchIn(it.resourceId.substringAfterLast('/')) }
+            val strong = titles.filter { Regex("conversation_contact_name|conversation_title|thread_title|chat_title|recipient_name").containsMatchIn(it.resourceId) }
+            return strong.ifEmpty { titles }.map { it.text.ifBlank { it.description }.trim() }
+                .filter { it.isNotBlank() && !ScreenPolicy.protectedLabel(it) }.distinct().singleOrNull().orEmpty()
+        }
 
         fun context(snapshot: JSONObject): LiveScreen {
             val nodes = indexed(snapshot)

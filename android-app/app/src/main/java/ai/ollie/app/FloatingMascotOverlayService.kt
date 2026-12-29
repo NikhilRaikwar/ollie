@@ -640,13 +640,17 @@ class FloatingMascotOverlayService : Service() {
                 return
             }
             val contacts = ContactActions(this)
-            val request = VoiceShortcuts.contact(goal)
+            val correction = conversation.chat.correction(goal, now())
+            val excluded = if (correction != null) conversation.chat.selected else null
+            val request = correction ?: ChatMemory.openChat(goal) ?: VoiceShortcuts.contact(goal)
             if (request != null && contacts.lookupEnabled()) {
+                conversation.chat.review(request, now())
+                currentGoal = if (request.draft != null) "WhatsApp chat" else "Review contact"
                 setTaskBusy(true)
                 setState("Understanding…")
                 coordinator.runCurrent(generation) {
                     val matches = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        runCatching { contacts.find(request.name) }.getOrDefault(emptyList())
+                        runCatching { contacts.find(request.name).filterNot { it.number == excluded } }.getOrDefault(emptyList())
                     }
                     if (generation != taskGeneration || taskCancelled) return@runCurrent
                     if (matches.isEmpty() || matches.size > 6) {
@@ -816,7 +820,9 @@ class FloatingMascotOverlayService : Service() {
             recover("Tap the text box you want to edit first.", "पहले जिस बॉक्स में लिखना है उस पर टैप करें।")
             return
         }
-        if (origin != null && origin.match(screen) == null) {
+        if (!ChatMemory.identifiable(screen) || !PlannerScreen.safe(field.text) ||
+            (edit.rewrite != null && !conversation.chat.allows(screen, field.text, now())) ||
+            (origin != null && origin.match(screen) == null)) {
             recover("The chat or draft changed. Please repeat the edit.", "चैट या ड्राफ्ट बदल गया। बदलाव फिर से बोलें।")
             return
         }
@@ -838,6 +844,7 @@ class FloatingMascotOverlayService : Service() {
                     recover("Please check the text box. I couldn't verify the edit.", "टेक्स्ट बॉक्स देख लें। बदलाव की पुष्टि नहीं हुई।")
                     return@runCurrent
                 }
+                conversation.chat.pin(screen, value, now())
                 setTaskBusy(false)
                 setState("All set")
                 speakText(if (currentLanguage == "hi-IN") "लिख दिया। एक बार देख लें।" else "Text updated. Please review it.", generation)
@@ -1392,6 +1399,7 @@ class FloatingMascotOverlayService : Service() {
         if (options.isEmpty()) { setTaskBusy(false); setState("Install WhatsApp to open this draft"); return }
         val direct = draft == null && contacts.canCall()
         val title = when {
+            draft == "" -> "Choose a WhatsApp chat"
             draft != null -> "Review WhatsApp draft"
             direct -> "Confirm phone call"
             else -> "Open number in Phone"
@@ -1407,36 +1415,49 @@ class FloatingMascotOverlayService : Service() {
         wakeListener.stop()
         setState("Waiting for review")
         val sheet = android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle(if (draft == null) title else "$title\n“$draft”")
+            .setTitle(if (draft.isNullOrEmpty()) title else "$title\n“$draft”")
             .setItems(labels) { dialog, index ->
                 if (dialog !== contactSheet || generation != taskGeneration || taskCancelled) return@setItems
                 contactSheet = null
                 setTaskBusy(false)
                 if (!safeMic(false)) { setState("Unlock your phone and finish any call first"); return@setItems }
                 val (person, app) = options[index]
-                val opened = if (draft == null) contacts.dial(person, direct) else contacts.draft(person, draft, app)
+                conversation.chat.choose(person.number)
+                val opened = if (draft == null) contacts.dial(person, direct) else contacts.openChat(person, app)
                 if (!opened) { setState("Couldn’t open that number. Check the app and number."); return@setItems }
                 if (draft == null) {
                     callPauseUntil = now() + 5000
-                    conversation.turns.clear()
+                    conversation.clear()
                     setState(if (direct) "Calling…" else "Check the number in Phone")
                     addActivity("Opened Phone", "You reviewed the number")
                 } else {
                     val access = OllieAccessibilityService.current() ?: return@setItems
                     setTaskBusy(true)
                     coordinator.observe(generation) {
-                        val ready = awaitDestination(access, app, "WhatsApp", generation) {
-                            ScreenIndex.context(it).editor()?.text?.trim() == draft.trim()
-                        }
-                        if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
-                        if (!ready) {
-                            recover("Check the WhatsApp chat. I couldn't verify the draft.", "व्हाट्सऐप चैट जाँचें। ड्राफ्ट की पुष्टि नहीं हुई।")
+                        val unique = matches.count { it.name.equals(person.name, true) } == 1
+                        fun correct(screen: LiveScreen) = screen.pkg == app && ChatMemory.identifiable(screen) &&
+                            ChatMemory.matches(screen.title, person, unique) && screen.editor() != null
+                        val ready = awaitDestination(access, app, "WhatsApp", generation) { correct(ScreenIndex.context(it)) }
+                        if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
+                        val chat = access.liveScreen()
+                        val editor = chat.editor()
+                        if (!ready || !correct(chat) || editor == null) {
+                            recover("Open the correct chat and repeat your request.", "सही चैट खोलकर फिर बोलें।")
                             return@observe
                         }
+                        if (draft.isNotEmpty() && editor.text != draft && (editor.text.isNotBlank() ||
+                            !PlannerScreen.safe(draft) || !access.writeDraft(DraftTarget(chat, editor), draft))) {
+                            recover("Check the chat. I couldn't safely update the draft.", "चैट में ड्राफ्ट जाँचें।")
+                            return@observe
+                        }
+                        if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
+                        conversation.chat.pin(chat, draft.ifEmpty { editor.text }, now())
                         setTaskBusy(false)
                         setState("All set")
-                        addActivity("Opened WhatsApp", "Review the draft before sending")
-                        speakText(if (currentLanguage == "hi-IN") "मैसेज देख लें और खुद भेजें।"
+                        addActivity("Opened WhatsApp", if (draft.isEmpty()) "Chat checked" else "Review the draft before sending")
+                        speakText(if (draft.isEmpty()) {
+                            if (currentLanguage == "hi-IN") "चैट खुल गई।" else "Chat opened."
+                        } else if (currentLanguage == "hi-IN") "मैसेज देख लें और खुद भेजें।"
                             else "Review your draft and tap Send yourself.", generation)
                     }
                 }
@@ -1567,7 +1588,7 @@ class FloatingMascotOverlayService : Service() {
         voiceTurnActive = false
         stopAudio()
         if (goalState?.intent == "place_call") {
-            conversation.turns.clear()
+            conversation.clear()
             callPauseUntil = now() + 5000
         }
         val service = OllieAccessibilityService.current()
@@ -1604,7 +1625,7 @@ class FloatingMascotOverlayService : Service() {
         contactSheet?.dismiss()
         contactSheet = null
         follow.clear()
-        if (clearContext) { conversation.turns.clear(); retryGoal = null }
+        if (clearContext) { conversation.clear(); retryGoal = null }
         guidedNext = null
         lastSpoken = ""
         // Barge-in can be the answer to a clarification. Explicit Stop always forgets it.

@@ -24,7 +24,7 @@ internal data class DraftEdit(val literal: String? = null, val rewrite: String? 
 
 internal data class DraftTarget(val screen: LiveScreen, val field: IndexedNode) {
     fun match(fresh: LiveScreen, expected: String = field.text): IndexedNode? {
-        if (!screen.sameDestination(fresh) || screen.editor() != field) return null
+        if (!ChatMemory.identifiable(fresh) || !screen.sameDestination(fresh) || screen.editor() != field) return null
         return fresh.editor()?.takeIf {
             it.resourceId == field.resourceId && it.className == field.className &&
                 it.text == expected && (it.resourceId.isNotBlank() || it.hint == field.hint && it.focused == field.focused)

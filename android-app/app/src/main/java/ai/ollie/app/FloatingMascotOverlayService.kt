@@ -131,8 +131,20 @@ class FloatingMascotOverlayService : Service() {
         })
     }
 
+    private val voiceChanged = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "wake" || key == "strict_wake") {
+            wakeListener.stop()
+            if (voicePrefs.getBoolean("wake", false) && isRunning && !wakePaused && !Shield.active) wakeListener.start()
+        }
+        if (key == "conversation" && !followWithoutName()) {
+            follow.clear()
+            if (!voiceTurnActive && voiceCapture != null) cancelCurrentTask(log = false)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        voicePrefs.registerOnSharedPreferenceChangeListener(voiceChanged)
         Shield.changed = { blocked ->
             if (blocked) {
                 root?.visibility = View.GONE
@@ -179,6 +191,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        voicePrefs.unregisterOnSharedPreferenceChangeListener(voiceChanged)
         Shield.changed = null
         PendingActionController.clear()
         handler.removeCallbacksAndMessages(null)

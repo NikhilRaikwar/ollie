@@ -3,7 +3,6 @@
     <string name="ready">Ready</string>
     <string name="review_step">Ollie wants to check one thing</string>
     <string name="next_step">Next step · %1$s</string>
-    <string name="approve_step">Yes, do it</string>
     <string name="stop_task">Stop</string>
     <string name="accessibility_service_description">Reads the active screen when you ask Ollie and runs only reviewed actions.</string>
 </resources>

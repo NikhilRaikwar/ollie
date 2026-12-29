@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Security
@@ -303,6 +304,8 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                 permissionsRevision = permissionsRevision,
                 scanLanguage = scanLanguage,
                 onPickLanguage = { languagePicker = true },
+                running = overlayRunning, activityLog = activityLog,
+                onVoiceChange = { permissionsRevision++ },
                 onFeedback = { feedbackOpen = true },
                 updateLabel = if (checking) "Checking…" else updateStatus,
                 onUpdate = { if (update == null) checkRelease(true) else downloadRelease() },
@@ -325,7 +328,6 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                 language = scanLanguage,
                 onPickLanguage = { languagePicker = true },
                 onVoiceChange = { permissionsRevision++ },
-                availableUpdate = update, onDownload = ::downloadRelease,
                 bankingPause = bankingPause,
                 onPauseForBanking = {
                     bankingPause = BankingPause.STOPPING
@@ -358,7 +360,6 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
                 onMic = { micPermission.launch(Manifest.permission.RECORD_AUDIO) },
                 onOverlaySettings = { activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) },
                 onAccessibilitySettings = { showAccessibilityDisclosure = true },
-                onOpenLegal = { legalPage = it },
             )
             else -> ScanExplainScreen(
                 modifier = Modifier.padding(inset),
@@ -467,8 +468,6 @@ private fun HomeScreen(
     language: String,
     onPickLanguage: () -> Unit,
     onVoiceChange: () -> Unit,
-    availableUpdate: String?,
-    onDownload: () -> Unit,
     bankingPause: BankingPause,
     onPauseForBanking: () -> Unit,
     onWake: () -> Unit,
@@ -476,7 +475,6 @@ private fun HomeScreen(
     onMic: () -> Unit,
     onOverlaySettings: () -> Unit,
     onAccessibilitySettings: () -> Unit,
-    onOpenLegal: (LegalPage) -> Unit,
 ) {
     val context = LocalContext.current
     val micReady = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -541,12 +539,14 @@ private fun HomeScreen(
             }
         }
         if (!paused) {
-            AccessibilityShortcut(accessibilityReady, onAccessibilitySettings)
-            if (!micReady) PolicyButton("Allow microphone", onClick = onMic)
-            else if (!overlayReady) PolicyButton("Allow the floating bubble", onClick = onOverlaySettings)
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, CardBorder)) {
+                AccessibilityShortcut(accessibilityReady, onAccessibilitySettings, inset = true)
+                if (!micReady) PolicyButton("Allow microphone", onClick = onMic)
+                else if (!overlayReady) PolicyButton("Allow the floating bubble", onClick = onOverlaySettings)
+                ConversationControls(language, onPickLanguage, permissionsRevision, onVoiceChange)
+            }
         }
-        if (availableUpdate != null) PolicyButton("Get Ollie $availableUpdate", onClick = onDownload)
-        if (!paused) VoiceControls(language, onPickLanguage, onWake, overlayRunning, permissionsRevision, onVoiceChange)
         Row(Modifier.fillMaxWidth().background(Color(0xFFEDEAE4), CircleShape).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(false, true).forEach { guided ->
@@ -567,13 +567,7 @@ private fun HomeScreen(
             Text("Your recent Ollie tasks will appear here.", color = Muted, modifier = Modifier.padding(16.dp))
         } else activityLog.take(3).forEach { ActivityCard(it) }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            TextButton(onClick = { onOpenLegal(LegalPage.PRIVACY) }) { Text("Privacy", color = Muted) }
-            Text("·", modifier = Modifier.padding(top = 12.dp), color = Muted)
-            TextButton(onClick = { onOpenLegal(LegalPage.TERMS) }) { Text("Terms", color = Muted) }
-            Text("·", modifier = Modifier.padding(top = 12.dp), color = Muted)
-            TextButton(onClick = { onOpenLegal(LegalPage.DATA) }) { Text("Data safety", color = Muted) }
-        }
+        TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("History, privacy & settings", color = DeepBlue) }
         Spacer(Modifier.height(12.dp))
     }
 }
@@ -583,7 +577,7 @@ private fun ActivityCard(entry: ActivityEntry) {
     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, CardBorder)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
             Surface(color = SoftBlue, shape = CircleShape, modifier = Modifier.size(38.dp)) {
-                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Check, null, tint = DeepBlue, modifier = Modifier.size(18.dp)) }
+                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.History, null, tint = DeepBlue, modifier = Modifier.size(18.dp)) }
             }
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
@@ -601,6 +595,9 @@ private fun SettingsScreen(
     permissionsRevision: Int,
     scanLanguage: String,
     onPickLanguage: () -> Unit,
+    running: Boolean,
+    activityLog: List<ActivityEntry>,
+    onVoiceChange: () -> Unit,
     onFeedback: () -> Unit,
     updateLabel: String,
     onUpdate: () -> Unit,
@@ -631,13 +628,8 @@ private fun SettingsScreen(
         }
         val wakeEnabled = followPrefs.getBoolean("wake", false)
         var strict by remember { mutableStateOf(followPrefs.getBoolean("strict_wake", true)) }
-        var handsFree by remember(permissionsRevision) { mutableStateOf(followPrefs.getBoolean("conversation", followPrefs.getBoolean("follow", false) && !wakeEnabled) &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) }
-        val callAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            handsFree = granted
-            followPrefs.edit().putBoolean("conversation", granted).putBoolean("follow", false).apply()
-        }
-        SettingsCard("Voice", "Phone access pauses listening during calls.") {
+        SettingsCard("Voice activation", "Voice wake runs only while Ollie is awake. Phone access lets it pause during calls.") {
+            VoiceControls(running, permissionsRevision, onVoiceChange)
             PolicyButton("Reply language · " + VoiceOptions.languages[scanLanguage], onClick = onPickLanguage)
             if (wakeEnabled) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -647,19 +639,9 @@ private fun SettingsScreen(
                         followPrefs.edit().putBoolean("strict_wake", it).apply()
                     })
                 }
-                Text(if (strict) "Best for noisy rooms. Say “Hey Ollie” before each request."
+                Text(if (strict) "Best for noisy rooms. Say “Hey Ollie” to start."
                     else "Say “Ollie” before each request. Short names can trigger by mistake.",
                     color = Muted, fontSize = 13.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Conversation mode · listen for 8 seconds after replies", Modifier.weight(1f), color = Ink)
-                androidx.compose.material3.Switch(checked = handsFree, onCheckedChange = { enabled ->
-                    if (enabled) callAccess.launch(Manifest.permission.READ_PHONE_STATE)
-                    else {
-                        handsFree = false
-                        followPrefs.edit().putBoolean("conversation", false).putBoolean("follow", false).apply()
-                    }
-                })
             }
         }
         var contacts by remember { mutableStateOf(followPrefs.getBoolean("contacts", false) &&
@@ -701,6 +683,7 @@ private fun SettingsScreen(
             PolicyButton("Accessibility disclosure", onClick = { onOpenLegal(LegalPage.ACCESSIBILITY) })
         }
         SettingsCard("Activity history", "Recent activity is stored on this device.") {
+            activityLog.forEach { ActivityCard(it) }
             OutlinedButton(onClick = onClearHistory, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Clear activity history") }
         }
         SettingsCard("About Ollie", "Version ${BuildConfig.VERSION_NAME} · Open source under the MIT license") {
@@ -886,8 +869,8 @@ private fun ScanExplainScreen(
 }
 
 @Composable
-private fun AccessibilityShortcut(enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Color.White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, CardBorder)) {
+private fun AccessibilityShortcut(enabled: Boolean, onClick: () -> Unit, inset: Boolean = false) {
+    Surface(onClick = onClick, color = Color.White, shape = RoundedCornerShape(18.dp), border = if (inset) null else BorderStroke(1.dp, CardBorder)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Default.Settings, null, tint = DeepBlue)

@@ -809,13 +809,16 @@ class FloatingMascotOverlayService : Service() {
                         runCatching { contacts.find(request.name).filterNot { it.number == excluded } }.getOrDefault(emptyList())
                     }
                     if (generation != taskGeneration || taskCancelled) return@runCurrent
-                    if (matches.isEmpty() || matches.size > 6) {
+                    if (matches.isEmpty()) {
                         setTaskBusy(false)
-                        val reply = if (currentLanguage == "hi-IN") "कृपया नाम वैसे बोलें जैसे फ़ोन में सेव है।"
-                            else "Please repeat the request with the full name saved on your phone."
+                        val reply = if (currentLanguage == "hi-IN" && request.draft != null) "फ़ोन में यह नाम नहीं मिला। चैट चुनकर लिखो बोलें।"
+                            else if (currentLanguage == "hi-IN") "फ़ोन में यह नाम नहीं मिला। पूरा नाम बोलें।"
+                            else if (request.draft != null) "No phone contact matched. Select the chat and say what to write."
+                            else "No phone contact matched. Please say the full name."
                         setState(reply)
                         speakText(reply, generation)
-                    } else reviewContact(contacts, matches, request.draft, generation)
+                    } else reviewContact(contacts, matches, request.draft, generation,
+                        askForBody = namedMessage != null && namedMessage.draft.isNullOrBlank())
                 }
                 return
             }
@@ -1654,7 +1657,8 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun reviewContact(
-        contacts: ContactActions, matches: List<ContactActions.Match>, draft: String?, generation: Long
+        contacts: ContactActions, matches: List<ContactActions.Match>, draft: String?, generation: Long,
+        askForBody: Boolean
     ) {
         val apps = if (draft == null) listOf("") else listOf("com.whatsapp", "com.whatsapp.w4b")
             .filter { packageManager.getLaunchIntentForPackage(it) != null }
@@ -1716,6 +1720,14 @@ class FloatingMascotOverlayService : Service() {
                         if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
                         conversation.chat.pin(chat, draft.ifEmpty { editor.text }, now())
                         setTaskBusy(false)
+                        if (askForBody && draft.isEmpty() && editor.text.isBlank() && ChatMemory.composer(editor)) {
+                            awaitingChatDraftText = true
+                            awaitingChatScreen = chat
+                            val prompt = ChatPrompt.exactMessage(currentLanguage, currentLanguageStyle)
+                            setState(prompt)
+                            speakText(prompt, generation)
+                            return@observe
+                        }
                         setState("All set")
                         addActivity("Opened WhatsApp", if (draft.isEmpty()) "Chat checked" else "Review the draft before sending")
                         speakText(if (draft.isEmpty()) {

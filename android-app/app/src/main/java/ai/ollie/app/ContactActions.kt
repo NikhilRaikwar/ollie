@@ -20,23 +20,20 @@ internal class ContactActions(private val context: Context) {
 
     fun find(name: String): List<Match> {
         if (!lookupEnabled()) return emptyList()
-        return ChatMemory.candidates(name).flatMap(::lookup).distinctBy { it.number }.sortedByDescending { it.name.equals(name, true) }
-    }
-
-    private fun lookup(name: String): List<Match> {
-        val uri = Uri.withAppendedPath(Phone.CONTENT_FILTER_URI, Uri.encode(name))
-        val found = mutableListOf<Match>()
+        val uri = Phone.CONTENT_URI
+        val found = mutableListOf<Pair<Int, Match>>()
         context.contentResolver.query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)?.use { rows ->
-            while (rows.moveToNext() && found.size < 12) {
+            while (rows.moveToNext()) {
                 val label = rows.getString(0)?.trim() ?: continue
-                if (!label.contains(name, ignoreCase = true)) continue
+                val rank = SpokenContact.rank(name, label)
+                if (rank == 0) continue
                 val raw = rows.getString(1) ?: continue
                 if (raw.any { !it.isDigit() && it !in " +()-." }) continue
                 val number = PhoneNumberUtils.normalizeNumber(raw)
-                if (number.matches(Regex("""\+?[0-9]{7,15}"""))) found += Match(label, number)
+                if (number.matches(Regex("""\+?[0-9]{7,15}"""))) found += rank to Match(label, number)
             }
         }
-        return found.distinctBy { it.number }.sortedByDescending { it.name.equals(name, true) }
+        return found.sortedByDescending { it.first }.map { it.second }.distinctBy { it.number }
     }
 
     fun dial(person: Match, confirmedCall: Boolean): Boolean {

@@ -29,7 +29,7 @@ This matrix separates automated contract coverage from physical-device verificat
 
 - Backend tests are mocked/local; they do not spend Sarvam credits.
 - Latest local backend run: **42 passed** (`pytest -q --ignore=tests/smoke_test.py`). Paid Sarvam smoke calls were not run.
-- Android debug suite passed 95 tests. Both lint variants and APK builds passed. Release BuildConfig uses `https://ollie-backend-7bou.onrender.com`.
+- Android debug suite passed 97 tests. Both lint variants and APK builds passed. Release BuildConfig uses `https://ollie-backend-7bou.onrender.com`.
 - Landing: `npm run typecheck` and `npm run build` passed.
 - Device checks confirmed Home, Settings, Scan & Explain, language options, Accessibility status, and overlay permission. The full multilingual matrix is still pending.
 - Test in a self-chat. Leave Send untouched and check that the recipient and time stay unchanged after each rewrite.
@@ -40,6 +40,7 @@ The final tap-to-talk build requires a bubble tap for every turn. It retains sho
 
 | Date / build | Device | Area | Result | Evidence / recovery note |
 | --- | --- | --- | --- | --- |
+| 2026-12-29, 7d88cf8 | iQOO Z3 5G, Android 13 | Open WhatsApp self-chat | One user-confirmed run | “Reply karo ki kal milte hain” followed by “make it professional” worked. Named contact lookup and three consecutive runs remain unverified. |
 | 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Wake Ollie | Passed once | Bubble appeared over the launcher. Android AppOps showed no new recording. |
 | 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Bubble tap and Stop | 3/3 | Android AppOps showed recording start and end for each tap pair. This checks microphone cancellation only. |
 | 2026-12-29, 3f933ac | iQOO Z3 5G, Android 13 | Named WhatsApp draft and rewrites, YouTube, regional Files, Settings, Show Me, banking suppression | Unverified | No three consecutive end-to-end passes on this build. |

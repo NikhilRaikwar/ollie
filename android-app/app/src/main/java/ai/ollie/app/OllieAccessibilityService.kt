@@ -107,6 +107,9 @@ class OllieAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!stoppingForBanking && event != null) {
             observeWindow(event)
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                FloatingMascotOverlayService.setAppForeground(event.packageName?.toString() == packageName)
+            }
             if (Shield.active || ScreenPolicy.banking(event.packageName?.toString().orEmpty())) return
             // Keep the banking detector above active. Ignore ordinary click metadata while asleep.
             if (!FloatingMascotOverlayService.isRunning) return

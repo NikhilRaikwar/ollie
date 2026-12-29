@@ -72,6 +72,12 @@ class AgentReliabilityTest {
         assertEquals(listOf("title", "keyboard"), changes)
     }
 
+    @Test fun floatingBubbleDoesNotCoverOllieOrBankingScreens() {
+        assertFalse(OverlayVisibility.shown(true, false))
+        assertFalse(OverlayVisibility.shown(false, true))
+        assertTrue(OverlayVisibility.shown(false, false))
+    }
+
     @Test fun neverAcceptWakeDuringReview() {
         assertFalse(WakeGate.canInterrupt(true, true, false))
         assertFalse(WakeGate.canInterrupt(true, false, true))

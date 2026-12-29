@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import json
 import os
 import re
@@ -36,6 +37,7 @@ REGISTER_NAMES = {"casual_hinglish", "warm_hindi", "polite_regional", "english_i
 DEFAULT_LANGUAGE = os.getenv("OLLIE_DEFAULT_LANGUAGE", "hi-IN")
 API_BASE_URL = os.getenv("SARVAM_API_BASE_URL", "https://api.sarvam.ai")
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+logger = logging.getLogger("uvicorn.error")
 
 
 def sarvam_client() -> SarvamAI:
@@ -1509,8 +1511,11 @@ def explain_document(
         parse_options = {"file": [(filename, io.BytesIO(data), content_type)], "output_format": "md"}
         if language_code != "auto":
             parse_options["language"] = language_code
+        stage_started = time.monotonic()
         job = client.doc_ai.parse(**parse_options)
+        logger.info("ollie_document stage=submit elapsed_ms=%d", int((time.monotonic() - stage_started) * 1000))
         job_id = str(job.job_id)
+        stage_started = time.monotonic()
         deadline = time.monotonic() + 150
         terminal = {"completed", "partially_completed", "failed", "rejected"}
         while time.monotonic() < deadline:
@@ -1520,9 +1525,12 @@ def explain_document(
                 break
             time.sleep(2)
         else:
-            raise HTTPException(status_code=504, detail="Document processing is still running. Please retry with the job id.")
+            logger.warning("ollie_document stage=poll outcome=timeout elapsed_ms=%d", int((time.monotonic() - stage_started) * 1000))
+            raise HTTPException(status_code=504, detail="Document processing is still running. Please retry.")
+        logger.info("ollie_document stage=poll outcome=%s elapsed_ms=%d", state, int((time.monotonic() - stage_started) * 1000))
         if state not in {"completed", "partially_completed"}:
             raise HTTPException(status_code=502, detail="Document AI could not process this file.")
+        stage_started = time.monotonic()
         download = client.doc_ai.get_download_url(job_id=job_id)
         archive_response = httpx.get(download.url, timeout=45)
         archive_response.raise_for_status()
@@ -1534,6 +1542,8 @@ def explain_document(
             if not candidates:
                 raise HTTPException(status_code=502, detail="Document AI returned no readable text.")
             extracted = archive.read(candidates[0]).decode("utf-8", errors="replace")[:45_000]
+        logger.info("ollie_document stage=download elapsed_ms=%d", int((time.monotonic() - stage_started) * 1000))
+        stage_started = time.monotonic()
         result = client.chat.completions_v2(
             model=LLM_MODEL,
             messages=[
@@ -1553,6 +1563,7 @@ def explain_document(
             response_format={"type": "json_schema", "json_schema": {"name": "ollie_document_summary", "strict": True, "schema": DOC_JSON_SCHEMA}},
             max_tokens=1200,
         )
+        logger.info("ollie_document stage=explanation elapsed_ms=%d", int((time.monotonic() - stage_started) * 1000))
         summary = json.loads(_get_message_content(result))
         if summary.get("language_code") not in TTS_LANGUAGES:
             summary["language_code"] = language_code if language_code in TTS_LANGUAGES else "hi-IN"
@@ -1561,6 +1572,7 @@ def explain_document(
             re.search(r"[\u0900-\u0d7f]", extracted)
         )
         if english_document and language_code in TTS_LANGUAGES - {"en-IN"}:
+            stage_started = time.monotonic()
             for field in ("summary", "spoken_summary", "suggested_next_step"):
                 value = summary.get(field)
                 if isinstance(value, str) and value.isascii():
@@ -1569,6 +1581,7 @@ def explain_document(
                 translate_english(client, point, language_code) if isinstance(point, str) and point.isascii() else point
                 for point in summary.get("key_points", [])
             ]
+            logger.info("ollie_document stage=translation elapsed_ms=%d", int((time.monotonic() - stage_started) * 1000))
         parsed = DocumentResponse.model_validate({"model": LLM_MODEL, "job_id": job_id, **summary})
     except HTTPException:
         raise

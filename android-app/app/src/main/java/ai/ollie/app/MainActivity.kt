@@ -936,16 +936,16 @@ private fun loadDocument(
                     }
                     output.toByteArray()
                 } ?: error("Could not read selected file")
-                if (mime.startsWith("image/") && (uri.authority == context.packageName + ".scans" || mime !in setOf("image/jpeg", "image/png") || bytes.size > 9_000_000)) {
+                if (mime.startsWith("image/")) {
                     val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
                     android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 3000) options.inSampleSize *= 2
+                    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2400) options.inSampleSize *= 2
                     options.inJustDecodeBounds = false
                     val image = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: error("Choose a clearer JPEG or PDF.")
                     val rotation = runCatching { android.media.ExifInterface(bytes.inputStream()).getAttributeInt("Orientation", 1) }.getOrDefault(1)
                     val degrees = when (rotation) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
                     val upright = Bitmap.createBitmap(image, 0, 0, image.width, image.height, android.graphics.Matrix().apply { postRotate(degrees) }, true)
-                    val jpeg = ByteArrayOutputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 90, it); it.toByteArray() }
+                    val jpeg = ByteArrayOutputStream().use { upright.compress(Bitmap.CompressFormat.JPEG, 84, it); it.toByteArray() }
                     upright.recycle()
                     if (image !== upright) image.recycle()
                     Triple("scan.jpg", "image/jpeg", jpeg)

@@ -27,6 +27,14 @@ class WakeTest {
         assertNull(VoiceShortcuts.video("Call Shivam and play Faded on YouTube"))
         assertNull(VoiceShortcuts.video("open YouTube"))
     }
+    @Test fun wakeRecognizerBacksOffAndStopsCancellingSuccessfulResults() {
+        assertEquals(1400L, WakeRetry.delayMs(android.speech.SpeechRecognizer.ERROR_NO_MATCH, 0))
+        assertEquals(2400L, WakeRetry.delayMs(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT, 0))
+        assertEquals(1800L, WakeRetry.delayMs(android.speech.SpeechRecognizer.ERROR_NETWORK, 1))
+        assertEquals(3600L, WakeRetry.delayMs(android.speech.SpeechRecognizer.ERROR_NETWORK, 2))
+        assertNull(WakeRetry.delayMs(android.speech.SpeechRecognizer.ERROR_NETWORK, 3))
+    }
+
     @Test fun onlyExplicitRequestsCanOpenContactReview() {
         assertEquals("Shivam Bhaiya", VoiceShortcuts.contact("Call Shivam Bhaiya on my phone")?.name)
         assertEquals("Shivam", VoiceShortcuts.contact("Shivam ko call karo")?.name)

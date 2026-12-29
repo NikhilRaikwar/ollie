@@ -32,6 +32,15 @@ internal class SpeechActivity {
     }
 }
 
+/** Slow down no-speech restarts so the Android mic indicator does not flicker. */
+internal object WakeRetry {
+    fun delayMs(error: Int, consecutiveErrors: Int): Long? = when (error) {
+        SpeechRecognizer.ERROR_NO_MATCH -> 1400L
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 2400L
+        else -> if (consecutiveErrors >= 3) null else 1800L * consecutiveErrors.coerceAtLeast(1)
+    }
+}
+
 /** No partial hypothesis, timeout or recognizer error can open the command microphone. */
 internal class WakeGate {
     private var blockedUntil = 0L
@@ -75,20 +84,20 @@ internal class WakeListener(
     private val gate = WakeGate()
     private var recognizer: SpeechRecognizer? = null
     private var next = 0L
-    private val deadline = Runnable { release() }
+    private val deadline = Runnable { release(cancel = true) }
     private var errors = 0
-    private fun release() {
+    private fun release(cancel: Boolean = false) {
         handler.removeCallbacks(deadline)
         AudioController.shared.release(AudioController.Owner.WAKE)
         val old = recognizer
         recognizer = null
-        runCatching { old?.cancel() }
+        if (cancel) runCatching { old?.cancel() }
         runCatching { old?.destroy() }
     }
 
     fun stop() {
         handler.removeCallbacksAndMessages(null)
-        release()
+        release(cancel = true)
     }
 
     fun start() {
@@ -126,7 +135,7 @@ internal class WakeListener(
                 val score = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.firstOrNull()
                 val command = if (allowed()) gate.accept(text, true, score, strict(), SystemClock.elapsedRealtime()) else null
                 errors = 0
-                finish(if (command == null) 350 else 900)
+                finish(if (command == null) WakeRetry.delayMs(SpeechRecognizer.ERROR_NO_MATCH, 0)!! else 900)
                 if (command != null) {
                     // Give the OS recognizer time to release its mic before AudioRecord starts.
                     handler.postDelayed({ if (allowed()) wake(command) }, 160)
@@ -134,11 +143,9 @@ internal class WakeListener(
             }
             override fun onError(error: Int) {
                 if (recognizer !== engine) return
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                    errors = 0
-                    finish(500)
-                } else if (++errors >= 3) { stop(); unavailable() }
-                else finish(1500L * errors)
+                val delay = WakeRetry.delayMs(error, if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 0 else ++errors)
+                if (delay == null) { stop(); unavailable() }
+                else finish(delay)
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}

@@ -2,6 +2,9 @@ package ai.ollie.app
 
 /** Explicit requests concerning only the current field, never instructions to launch or submit. */
 internal data class DraftEdit(val literal: String? = null, val rewrite: String? = null) {
+    fun shouldApplyLocally(showMe: Boolean, currentChatComposer: Boolean): Boolean =
+        !showMe || (rewrite != null && currentChatComposer)
+
     companion object {
         private val dictate = Regex("""(?is)^(?:please\s+)?(?:(?:yahan|yaha|here|यहाँ|यहां|isme|इसमें)\s+)?(?:type|write|likh(?:o)?|लिखो?|टाइप|लिहा|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲେଖ)(?:\s+(?:de|do|karo|kar do|kar de|kr do|kr de|कर दो|कर दे|करो|दे|दो))?(?:\s+(?:ki|कि))?[\s,:]+(.+)$""")
         private val chatDictate = Regex("""(?is)^(?:a\s+)?(?:message|msg|text|मैसेज|संदेश)\s+(?:likh\s+(?:do|de)|likh(?:o|na)?|लिख\s+(?:दो|दे)|लिख(?:ो|ना)?|write|type|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲੇખ)(?:\s+(?:ki|कि|that|saying))?[\s,:]+(.+)$""")
@@ -11,6 +14,14 @@ internal data class DraftEdit(val literal: String? = null, val rewrite: String? 
         fun parse(raw: String): DraftEdit? {
             val value = raw.trim()
             val regional = value.trimEnd('।', '.', '!', '?')
+            val translation = Regex("""(?i)^(?:(?:please|isko|ise|इसे|इसको|translate|this|it|in|into|to|write)\s+)*(hindi|हिंदी|हिन्दी|english|इंग्लिश)(?:\s+(?:mein|me|में|likho|likh|likhdo|लिखो|लिख|kar|kr|karo|karna|do|de|कर|दो|दे|करो|please))*$""")
+                .matchEntire(regional)
+            if (translation != null) {
+                val hindi = translation.groupValues[1].lowercase() in setOf("hindi", "हिंदी", "हिन्दी")
+                return DraftEdit(rewrite = if (hindi) "Translate it to Hindi in Devanagari." else "Translate it to English.")
+            }
+            val tone = Regex("""(?i)^(?:please )?(?:make|rewrite|rephrase) (?:it|this|this message|the draft) (?:sound |more |in a )*(polite|formal|friendly|professional|casual|concise|respectful)(?: tone| style)?$""").matchEntire(regional)
+            if (tone != null) return DraftEdit(rewrite = "Make it " + tone.groupValues[1].lowercase() + ", preserving its language.")
             val localized = when (regional) {
                 "इंग्रजीत कर", "ஆங்கிலத்தில் மாற்று", "ఇంగ్లీషులోకి మార్చు", "ইংরেজিতে করো", "અંગ્રેજીમાં કરો",
                 "ಇಂಗ್ಲಿಷ್‌ಗೆ ಬದಲಿಸಿ", "ഇംഗ്ലീഷിലാക്കൂ", "ਅੰਗਰੇਜ਼ੀ ਵਿੱਚ ਕਰੋ", "ଇଂରାଜୀରେ କର" -> "Translate it to English."

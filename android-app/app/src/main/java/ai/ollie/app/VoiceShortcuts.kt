@@ -5,7 +5,11 @@ internal object VoiceShortcuts {
     data class Video(val query: String, val play: Boolean)
     data class ContactRequest(val name: String, val draft: String? = null)
     private val youtube = """(?:you\s*tube|yt|यूट्यूब|यू ट्यूब)"""
-    private val whatsapp = """(?:what['’]?s\s*app|watsapp|व्हाट्सऐप|व्हाट्सएप|वॉट्सऐप)"""
+    private val whatsapp = """(?:what['’]?s\s*app|wh?s(?:a|t)pp|watsapp|whstapp|व्हाट्स\s*[ऐए]प|वॉट्सऐप)"""
+    fun whatsappDraftIntent(text: String) =
+        Regex("(?i)$whatsapp").containsMatchIn(text) &&
+            Regex("""(?i)\b(?:ko|write|type|likh\w*|msg|message|draft|text)\b|लिख|मैसेज|संदेश""").containsMatchIn(text) &&
+            CallIntentRouter.channel(text) == null && !UniversalCommands.isShowMe(text)
     private val multiple = Regex("""(?i)\b(?:then|and then|phir|after that|instead|don't|don’t|not|mat|nahi)\b|फिर|मत |नहीं""")
     private fun clean(text: String) = text.trim().trimEnd('.', '?', '!', '।').replace(Regex("""\s+"""), " ")
     fun mayContinue(text: String): Boolean {
@@ -77,5 +81,32 @@ internal object VoiceShortcuts {
         val recipient = message.groupValues[1].trim()
         val body = message.groupValues[2].trim()
         return if (valid(recipient) && body.length in 1..500) ContactRequest(recipient, body) else null
+    }
+
+    /** Parses a message request with optional body so an already-open, matching chat can be reused. */
+    fun currentChatMessage(text: String): ContactRequest? {
+        val goal = clean(text).replace(Regex("""(?i)^(?:hey|hello|hi)\s+ollie[, ]+"""), "")
+        if (multiple.containsMatchIn(goal) || Guard.blocked(goal)) return null
+        val name = """([\p{L}\p{M}0-9.'’ -]{2,55}?)"""
+        val action = "(?:kar\\s+do|kar\\s+de|karo|kar|kr\\s*do|kr\\s*de|kr|bhej\\s+do|bhej\\s+de|bhejo|bhej|send|कर\\s+दो|कर\\s+दे|करो|कर|भेज\\s+दो|भेजो)"
+        val write = """(?:write|type|likho|likh(?:\s*(?:do|de))?|लिख(?:\s+(?:दो|दे)|ो)?)"""
+        val patterns = listOf(
+            Regex("""(?i)^$whatsapp (?:pe|par|पर|पे) $name (?:ko|को) (?:message |मैसेज )?$write(?: (?:ki |कि )?(.+))?$""").matchEntire(goal),
+            Regex("""(?i)^$name (?:ko|को) $whatsapp (?:pe|par|पर|पे) (?:message |मैसेज )?$write$""").matchEntire(goal),
+            Regex("""(?i)^(?:please\s+)?$name\s+(?:ko|को)\s+$whatsapp\s+(?:pe|par|पर|पे)\s+(?:(?:message|msg|text|मैसेज|संदेश)\s+)?$write\s+(?:(?:ki|कि)\s+)?(.+)$""").matchEntire(goal),
+            Regex("""(?i)^(?:please\s+)?$name\s+(?:ko|को)\s+(?:whatsapp\s+)?(?:message|msg|text|मैसेज|संदेश)\s+$action(?:\s+(.+))?$""").matchEntire(goal),
+            Regex("""(?i)^(?:whatsapp\s+(?:pe|par|पर|पे)\s+)$name\s+(?:ko|को)\s+(?:message|msg|text)\s+$action(?:\s+(.+))?$""").matchEntire(goal),
+        )
+        val match = patterns.firstOrNull { it != null }
+        if (match != null) {
+            val recipient = match.groupValues[1].trim()
+            if (recipient.isBlank() || Regex("(?i)\\b(?:call|phone|settings?|whatsapp|message|msg|text|open|send)\\b").containsMatchIn(recipient)) return null
+            return ContactRequest(recipient, match.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() })
+        }
+        val english = Regex("""(?i)^(?:please\s+)?(?:message|text|write|draft|compose)\s+(?:a\s+)?(?:message\s+)?(?:to|for)\s+$name(?:\s+(?:saying|that|:|,)\s*(.+))?$""").matchEntire(goal)
+            ?: return null
+        val recipient = english.groupValues[1].trim()
+        if (recipient.isBlank() || Regex("(?i)\\b(?:call|phone|settings?|whatsapp|message|msg|text|open|send)\\b").containsMatchIn(recipient)) return null
+        return ContactRequest(recipient, english.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() })
     }
 }

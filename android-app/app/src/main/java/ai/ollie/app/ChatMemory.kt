@@ -34,6 +34,18 @@ internal class ChatMemory {
 
     companion object {
         fun chat(pkg: String) = Regex("whatsapp|instagram|telegram|messag|signal|messenger").containsMatchIn(pkg)
+        fun matchesChatTitle(title: String, requested: String): Boolean {
+            fun clean(value: String): String {
+                var result = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
+                    .replace(Regex("\\p{M}+"), "").lowercase()
+                    .replace(Regex("(?i)(?:\\b(?:bhaiya|bhai|ji|sir|madam)\\b|(?:भैया|भाई|जी))\\s*$"), "")
+                result = result.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+                return result
+            }
+            val visible = clean(title)
+            val asked = clean(requested)
+            return visible.isNotBlank() && asked.isNotBlank() && visible == asked
+        }
         fun composer(field: IndexedNode) = Regex("(?i)(?:^|[^a-z])(?:entry|message|chat|reply|composer|compose)(?:[^a-z]|$)")
             .containsMatchIn((field.resourceId.substringAfterLast('/') + " " + field.hint + " " + field.description).replace('_', ' '))
         fun identifiable(screen: LiveScreen) = !screen.dialog && !screen.chooser &&

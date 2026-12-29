@@ -113,7 +113,7 @@ Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam, Punjabi an
 
 1. Download `ollie.apk` from [GitHub Releases](https://github.com/NikhilRaikwar/ollie/releases/latest).
 2. Install it, grant microphone and overlay access, and enable **Ollie screen helper** in Android Accessibility settings.
-3. Open Ollie, grant the permissions you choose, wake the floating bubble, then tap it and speak naturally in your language. The microphone is not left listening for a wake phrase in the background.
+3. Open Ollie, grant the permissions you choose, tap **Wake Ollie**, and speak naturally in your language. In another app, tap the floating bubble to talk. The microphone is not left listening for a wake phrase in the background.
 
 ## Local Development Setup
 

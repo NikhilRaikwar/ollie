@@ -546,7 +546,7 @@ class FloatingMascotOverlayService : Service() {
         val retry = retryGoal?.takeIf { now() < it.second }
         retryGoal = null
         val text = if (retry != null && spoken.trim().trimEnd('.', '।').lowercase() in
-            setOf("try again", "retry", "phir se", "फिर से", "दोबारा")) retry.first else spoken
+            setOf("try again", "retry", "phir se", "फिर से", "दोबारा", TurnLanguage.forCode(currentLanguage).again)) retry.first else spoken
         if (text.isEmpty() && raw.isNotBlank()) {
             setTaskBusy(false)
             startRecording()
@@ -554,7 +554,10 @@ class FloatingMascotOverlayService : Service() {
         }
         if (follow.stop(text)) { wakePaused = true; wakeListener.stop(); cancelCurrentTask(); setState("Ready"); return }
         val advance = guidedNext
-        if (advance != null && text.trim().trimEnd('.', '!').lowercase() in setOf("done","next","next step","ho gaya","हो गया","अगला")) {
+        if (advance != null && text.trim().trimEnd('.', '!').lowercase() in setOf("done","next","next step","ho gaya","हो गया","अगला") + TurnLanguage.languages.values.map { it.next }) {
+            val language = LocalIntentRouter.languageStyle(text, detectedLanguage)
+            currentLanguage = language.first
+            currentLanguageStyle = language.second
             advance()
             return
         }
@@ -806,7 +809,14 @@ class FloatingMascotOverlayService : Service() {
         val safeRetry = currentGoal.isNotBlank() && !Guard.confirm(currentGoal) && !Guard.blocked(currentGoal) &&
             goalState?.intent != "place_call" && DraftEdit.parse(currentGoal) == null && pendingAction == null
         retryGoal = if (safeRetry) currentGoal to (now() + 30000) else null
-        val message = if (currentLanguage == "hi-IN") hindi else english
+        val words = TurnLanguage.forCode(currentLanguage)
+        val message = when {
+            currentLanguage == "hi-IN" -> hindi
+            currentLanguage == "en-IN" -> english
+            english.contains("tap Send") -> words.draft
+            english.contains("choose", true) -> words.choose
+            else -> words.retry
+        }
         setState(message + if (safeRetry) " · Say “retry”" else "")
         speakText(message, taskGeneration)
     }
@@ -889,7 +899,7 @@ class FloatingMascotOverlayService : Service() {
         if (!picker || generation != taskGeneration || taskCancelled || Shield.active) return false
         val started = now()
         val message = if (currentLanguage == "hi-IN") "$name के लिए एक ऐप चुन लें। मैं फिर आगे बढ़ूँगा।"
-            else "Choose which $name to use. I'll continue once it opens."
+            else "$name. " + TurnLanguage.forCode(currentLanguage).choose
         setState("Waiting…")
         stagePill?.explain(message)
         speakText(message, generation)
@@ -921,7 +931,7 @@ class FloatingMascotOverlayService : Service() {
         }
         BackendClient.plan(baseUrl, goal, currentLanguage, snapshot.optString("package"),
             snapshot, history, currentLanguageStyle,
-            (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
+            (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation, taskShowMe) { result ->
             if (generation != taskGeneration || taskCancelled) return@plan
             result.onSuccess { plan ->
                 val accepted = keepCallGoalInItsApp(plan)
@@ -949,6 +959,10 @@ class FloatingMascotOverlayService : Service() {
                 !label.contains("search", true) && !label.contains("खोज"))))
         if (confirmation) acceptedPlan.put("requires_confirmation", true)
         val spoken = audio ?: ByteArray(0)
+        if (confirmation && taskShowMe) {
+            recover("Review this step yourself before continuing.", "आगे बढ़ने से पहले खुद जाँचें।")
+            return
+        }
         if (confirmation) {
             pendingAction = JSONObject(acceptedPlan.toString())
             PendingActionController.save(acceptedPlan)
@@ -1009,7 +1023,7 @@ class FloatingMascotOverlayService : Service() {
         if (taskCancelled || Shield.active) return
         val action = plan.optString("action")
         if (action == "open_app" && Execution.moreThanLaunch(currentGoal)) plan.put("is_terminal", false)
-        if (taskShowMe && action in setOf("open_app", "open_url", "web_search", "search_youtube", "back")) {
+        if (taskShowMe && action in setOf("home", "open_app", "open_url", "web_search", "search_youtube", "back")) {
             setTaskBusy(false)
             setState("Open the requested screen to continue")
             return
@@ -1126,13 +1140,12 @@ class FloatingMascotOverlayService : Service() {
             val guidance = GoalPhrases.guidance(action, plan.optString("target_text"), currentLanguage, currentLanguageStyle)
             stagePill?.transcript = guidance
             guidedNext = {
-                val fresh = service.snapshotActiveWindow()
-                if (fresh.optString("package").isNotBlank() && windowKey(fresh) != windowKey(before)) {
-                    guidedNext = null
-                    coordinator.observe(generation) { completeVerifiedAction(plan, steps, step, tuple, before) }
-                } else {
+                // A spoken "next" requests a recheck, never substitutes for a tap.
+                if (generation == taskGeneration && !taskCancelled && guidedNext != null) {
                     lastSpoken = ""
-                    speakText(guidance, generation)
+                    val repeat = GoalPhrases.guidance(action, plan.optString("target_text"), currentLanguage, currentLanguageStyle)
+                    stagePill?.transcript = repeat
+                    speakText(repeat, generation)
                 }
             }
             speakText(guidance, generation)
@@ -1155,7 +1168,7 @@ class FloatingMascotOverlayService : Service() {
                 guidedNext = null
                 val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null, clickVersion, bounds))
                 if (!verified) {
-                    setTaskBusy(false); setState("Paused safely")
+                    recover("I couldn't verify the highlighted step. Please try again.", "घेरे वाले बटन की पुष्टि नहीं हुई। फिर बोलें।")
                     addActivity("Ollie paused", "The highlighted step was not verified")
                     return@observe
                 }
@@ -1209,7 +1222,7 @@ class FloatingMascotOverlayService : Service() {
                     val snapshot = service.snapshotActiveWindow()
                     if (generation != taskGeneration || taskCancelled || Shield.active) return@postDelayed
                     BackendClient.plan(baseUrl, currentGoal, currentLanguage, snapshot.optString("package"),
-                        snapshot, steps, currentLanguageStyle, state.toJson().put("turns", conversation.json()), generation) { result ->
+                        snapshot, steps, currentLanguageStyle, state.toJson().put("turns", conversation.json()), generation, taskShowMe) { result ->
                         if (generation != taskGeneration || taskCancelled) return@plan
                         result.onSuccess { acceptPlan(it, steps, step + 1, null) }
                             .onFailure { setTaskBusy(false); setState("Ollie paused safely") }
@@ -1310,7 +1323,7 @@ class FloatingMascotOverlayService : Service() {
             }
             val activeService = OllieAccessibilityService.current()
             if (activeService == null) { setTaskBusy(false); setState("Turn on access"); return@waitForWindowChange }
-            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot, steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation) { result ->
+            BackendClient.plan(baseUrl, currentGoal, currentLanguage, nextSnapshot.optString("package"), nextSnapshot, steps, currentLanguageStyle, (goalState?.toJson() ?: JSONObject()).put("turns", conversation.json()), generation, taskShowMe) { result ->
                 if (generation != taskGeneration) return@plan
                 result.onSuccess { next ->
                     if (taskCancelled) return@onSuccess
@@ -1420,7 +1433,7 @@ class FloatingMascotOverlayService : Service() {
         val title = when {
             draft == "" -> "Choose a WhatsApp chat"
             draft != null -> "Review WhatsApp draft"
-            direct -> "Confirm phone call"
+            direct -> TurnLanguage.forCode(currentLanguage).call
             else -> "Open number in Phone"
         }
         val labels = options.map { (person, app) ->
@@ -1476,8 +1489,7 @@ class FloatingMascotOverlayService : Service() {
                         addActivity("Opened WhatsApp", if (draft.isEmpty()) "Chat checked" else "Review the draft before sending")
                         speakText(if (draft.isEmpty()) {
                             if (currentLanguage == "hi-IN") "चैट खुल गई।" else "Chat opened."
-                        } else if (currentLanguage == "hi-IN") "मैसेज देख लें और खुद भेजें।"
-                            else "Review your draft and tap Send yourself.", generation)
+                        } else TurnLanguage.forCode(currentLanguage).draft, generation)
                     }
                 }
             }
@@ -1542,7 +1554,7 @@ class FloatingMascotOverlayService : Service() {
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; setPadding(0, dp(12), 0, 0) }
         buttons.addView(Button(this).apply {
-            setText(android.R.string.cancel)
+            text = TurnLanguage.forCode(currentLanguage).cancel
             setTextColor(0xFF263744.toInt())
             background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0xFFE7E2D8.toInt()) }
             setOnClickListener {
@@ -1556,7 +1568,7 @@ class FloatingMascotOverlayService : Service() {
             }
         })
         buttons.addView(Button(this).apply {
-            setText(R.string.approve_step)
+            text = TurnLanguage.forCode(currentLanguage).approve
             setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = dp(16).toFloat() }
             setOnClickListener {
@@ -1676,7 +1688,7 @@ class FloatingMascotOverlayService : Service() {
         setTaskBusy(true)
         setState("Reading…")
         val generation = taskGeneration
-        BackendClient.plan(baseUrl, "Read this screen aloud in simple language. Do not tap or change anything.", currentLanguage, snapshot.optString("package"), snapshot, JSONArray()) { result ->
+        BackendClient.plan(baseUrl, "Read this screen aloud in simple language. Do not tap or change anything.", currentLanguage, snapshot.optString("package"), snapshot, JSONArray(), guideMode = false) { result ->
             if (taskCancelled || generation != taskGeneration) return@plan
             result.onSuccess { plan ->
                 val message = plan.optString("spoken_reply", "I can’t summarize this screen yet.")

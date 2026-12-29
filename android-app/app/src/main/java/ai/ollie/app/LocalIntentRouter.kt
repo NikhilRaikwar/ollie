@@ -17,10 +17,10 @@ internal object LocalIntentRouter {
             Regex("[\\u0D00-\\u0D7F]").containsMatchIn(value) -> "ml-IN"
             Regex("[\\u0A00-\\u0A7F]").containsMatchIn(value) -> "pa-IN"
             Regex("[\\u0B00-\\u0B7F]").containsMatchIn(value) -> "od-IN"
-            Regex("[\\u0900-\\u097F]").containsMatchIn(value) -> detected.takeIf { it in setOf("hi-IN", "mr-IN") } ?: "hi-IN"
+            Regex("[\\u0900-\\u097F]").containsMatchIn(value) -> if (Regex("शोधा|दाखवा|माझा|मला|उघडा").containsMatchIn(value)) "mr-IN" else detected.takeIf { it in setOf("hi-IN", "mr-IN") } ?: "hi-IN"
             else -> null
         }
-        val hindiCue = Regex("(?i)\\b(?:bhai|yaar|mujhe|karo|kar|krdo|kholo|khol|band|bnd|chalu|dikhao|kaise|batao|mein|me|pe|par|dhundho)\\b").containsMatchIn(value)
+        val hindiCue = Regex("(?i)\\b(?:bhai|yaar|mujhe|karo|kar|krdo|kholo|khol|band|bnd|chalu|dikhao|kaise|batao|mein|pe|par|dhundho)\\b").containsMatchIn(value)
         val romanRegional = when {
             Regex("(?i)\\b(?:enna|eppadi|enga|thedu|kaami|sollu|pannu|thir|venum)\\b").containsMatchIn(value) -> "ta-IN"
             Regex("(?i)\\b(?:nenu|ekkada|ela|cheppu|chupinchu|veduku|teruvu|pettu|kavali)\\b").containsMatchIn(value) -> "te-IN"
@@ -48,7 +48,7 @@ internal object LocalIntentRouter {
             "brave browser", "brave", "ब्रेव ब्राउज़र", "ब्रेव ब्राउजर", "ब्रेव" -> "Brave"
             "yt", "you tube", "यूट्यूब", "यू ट्यूब" -> "YouTube"
             "whats app", "व्हाट्सएप", "व्हाट्सऐप" -> "WhatsApp"
-            else -> app.trim()
+            else -> TurnLanguage.app(app.trim()) ?: app.trim()
         }
 
     fun route(text: String): JSONObject? {
@@ -56,6 +56,7 @@ internal object LocalIntentRouter {
         val lower = cleaned.lowercase(Locale.ROOT)
         fun action(type: String, reply: String) = JSONObject().put("action", type).put("spoken_reply", reply)
             .put("is_terminal", true).put("requires_confirmation", false)
+        TurnLanguage.regionalLaunch(cleaned)?.let { return action("open_app", "Opening $it").put("target_text", it) }
         if (lower in setOf("stop", "ruk", "ruko", "bas", "रुको", "बस", "நிறுத்து", "ఆపు", "ನಿಲ್ಲಿಸು")) return action("stop", "Stopped")
         if (lower in setOf("go back", "back", "peeche jao", "wapas jao", "पीछे जाओ", "திரும்பு", "వెనక్కి వెళ్లు")) return action("back", "Going back")
         if (lower in setOf("home", "home screen", "go home", "home jao", "होम जाओ")) return action("home", "Opening home")

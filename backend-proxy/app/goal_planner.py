@@ -41,6 +41,7 @@ class Turn(StrictModel):
 
 
 class GoalRequest(StrictModel):
+    guide_mode: bool = False
     turns: list[Turn] = Field(default_factory=list, max_length=4)
     goal: str = Field(min_length=1, max_length=2000)
     language_code: str = "en-IN"

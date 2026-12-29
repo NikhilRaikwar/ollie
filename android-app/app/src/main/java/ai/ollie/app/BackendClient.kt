@@ -39,10 +39,10 @@ object BackendClient {
         }
 
     fun goal(baseUrl: String, goal: String, language: String, style: String, generation: Long,
-             turns: JSONArray, requestedApp: String? = null, intentHint: String? = null,
+             turns: JSONArray, requestedApp: String? = null, intentHint: String? = null, guideMode: Boolean = false,
              callback: (Result<JSONObject>) -> Unit) = async(callback) {
         postJson("$baseUrl/api/agent-goal", JSONObject().put("goal", goal).put("language_code", language)
-            .put("language_style", style).put("generation_id", generation)
+            .put("language_style", style).put("generation_id", generation).put("guide_mode", guideMode)
             .put("turns", turns).put("requested_app", requestedApp).put("intent_hint", intentHint))
     }
 
@@ -56,6 +56,7 @@ object BackendClient {
         languageStyle: String = "natural",
         goalState: JSONObject? = null,
         generation: Long = 0,
+        guideMode: Boolean,
         callback: (Result<JSONObject>) -> Unit,
     ) = async(callback) {
         val state = goalState ?: JSONObject()
@@ -70,7 +71,7 @@ object BackendClient {
                 .put("current_package", currentPackage)
                 .put("ui_nodes", projected)
                 .put("step_history", stepHistory)
-                .put("goal_state", state).put("generation_id", generation),
+                .put("goal_state", state).put("generation_id", generation).put("guide_mode", guideMode),
         )
     }
 

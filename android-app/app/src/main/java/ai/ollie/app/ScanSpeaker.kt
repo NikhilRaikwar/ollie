@@ -1,15 +1,13 @@
 package ai.ollie.app
 
-import android.os.SystemClock
+import ai.ollie.app.AudioController.Owner
 
 /** A scan has its own playback lifetime, separate from overlay task generations. */
 internal object ScanSpeaker {
     private var current: VoicePlayback? = null
     private var finished: ((Boolean) -> Unit)? = null
-    @Volatile private var quietUntil = 0L
-    @Volatile private var playing = false
-
-    fun blocksMic() = playing || SystemClock.elapsedRealtime() < quietUntil
+    private val audio = AudioController.shared
+    fun blocksMic() = audio.owns(Owner.SCAN) || audio.cooling()
 
     fun stop() {
         current?.stop()
@@ -19,8 +17,7 @@ internal object ScanSpeaker {
     private fun finish(ok: Boolean) {
         if (current == null) return
         current = null
-        quietUntil = SystemClock.elapsedRealtime() + 400
-        playing = false
+        audio.release(Owner.SCAN)
         val callback = finished
         finished = null
         callback?.invoke(ok)
@@ -34,7 +31,7 @@ internal object ScanSpeaker {
         })
         current = playback
         finished = done
-        playing = true
+        if (!audio.acquire(Owner.SCAN, ::stop)) { finish(false); return }
         playback.start()
     }
 }

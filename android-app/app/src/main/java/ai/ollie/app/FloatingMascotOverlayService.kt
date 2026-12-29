@@ -75,7 +75,12 @@ class FloatingMascotOverlayService : Service() {
     private var micLockedUntil = 0L
     private val coordinator = TaskCoordinator()
     private val taskGeneration: Long get() = coordinator.generation
+    private val audioFocus = AudioController.shared
     private var voiceCapture: VoiceCapture? = null
+        set(value) {
+            field = value
+            if (value == null) audioFocus.release(AudioController.Owner.MIC)
+        }
     private var voiceTurnActive = false
     private var lastSpoken = ""
     private var taskShowMe = false
@@ -384,6 +389,8 @@ class FloatingMascotOverlayService : Service() {
     }.getOrDefault(false)
 
     private fun afterSpeech(generation: Long) {
+        if (generation != taskGeneration) return
+        audioFocus.release(AudioController.Owner.REPLY)
         micLockedUntil = maxOf(micLockedUntil, now() + 650)
         if (taskCancelled || generation != taskGeneration || confirmationView != null || contactSheet != null ||
             (taskBusy && guidedNext == null)) return
@@ -400,7 +407,7 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun onBubbleTap() {
-        if (ScanSpeaker.blocksMic()) {
+        if (audioFocus.owns(AudioController.Owner.SCAN) || audioFocus.cooling()) {
             ScanSpeaker.stop()
             val id = taskGeneration
             handler.postDelayed({ if (id == taskGeneration && isRunning) onBubbleTap() }, 410)
@@ -512,8 +519,9 @@ class FloatingMascotOverlayService : Service() {
         }
         wakeListener.stop()
         val capture = VoiceCapture(baseUrl, id, listener, auto) {
-            permitted() && safeMic(auto)
+            audioFocus.owns(AudioController.Owner.MIC) && permitted() && safeMic(auto)
         }
+        if (!audioFocus.acquire(AudioController.Owner.MIC) { capture.stop() }) return
         session = capture
         voiceCapture = capture
         wakeListener.start()
@@ -1774,6 +1782,7 @@ class FloatingMascotOverlayService : Service() {
         voiceCapture = null
         voiceTurnActive = false
         wakeListener.stop()
+        audioFocus.acquire(AudioController.Owner.REPLY, ::stopAudio)
         if (!wakePaused) wakeListener.start()
     }
 
@@ -1816,10 +1825,11 @@ class FloatingMascotOverlayService : Service() {
                 }
             }
             player.prepareAsync()
-        }.onFailure { speaking = false; micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600; setState("Audio unavailable") }
+        }.onFailure { stopAudio(); micLockedUntil = android.os.SystemClock.elapsedRealtime() + 600; setState("Audio unavailable") }
     }
 
     private fun stopAudio() {
+        audioFocus.release(AudioController.Owner.REPLY)
         replySerial++
         awaitingAudio = false
         streamPlayback?.stop(); streamPlayback = null

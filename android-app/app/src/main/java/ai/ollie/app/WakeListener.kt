@@ -71,6 +71,7 @@ internal class WakeListener(
     private var errors = 0
     private fun release() {
         handler.removeCallbacks(deadline)
+        AudioController.shared.release(AudioController.Owner.WAKE)
         val old = recognizer
         recognizer = null
         runCatching { old?.cancel() }
@@ -100,6 +101,7 @@ internal class WakeListener(
 
     private fun listen(): Boolean {
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return false
+        if (!AudioController.shared.acquire(AudioController.Owner.WAKE, ::release)) return true
         val engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = engine
         handler.postDelayed(deadline, 15000)

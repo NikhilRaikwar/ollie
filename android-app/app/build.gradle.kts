@@ -4,7 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val productionBackendUrl = "https://ollie-backend-7bou.onrender.com"
+// Feature builds use adb reverse tcp:8000 tcp:8000. No production fallback.
+val testBackendUrl = "http://127.0.0.1:8000"
 val releaseKeystore = rootProject.file("app/ollie-release.jks")
 val releaseStorePassword = providers.environmentVariable("OLLIE_KEYSTORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("OLLIE_KEY_ALIAS").orNull
@@ -22,7 +23,7 @@ android {
         targetSdk = 35
         versionCode = 4
         versionName = "1.1.0"
-        buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$productionBackendUrl\"")
+        buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$testBackendUrl\"")
     }
 
     buildFeatures {

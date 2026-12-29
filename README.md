@@ -26,18 +26,31 @@
   <a href="#local-development-setup">Local Setup</a>
 </p>
 
-## Stop procrastinating, one phone task at a time
+## One small task, in your own words
 
-A leave request can sit unwritten because opening mail, finding a recipient and composing the message all feel like separate chores. Tap Ollie and ask for the draft in your own language. Review it in your mail app before sending.
+You have a message to write, a PDF to find and a bill you keep putting off. Ollie helps you take the next step on your Android phone. Speak in your own language, watch what changes and take over whenever you want.
 
-### Try it on Android
+Built for **Sarvam AI Year-End Hackathon · Resolution 05 · Stop Procrastinating**.
 
-1. Ask “Draft an email asking for leave tomorrow.” Give a test address when prompted.
-2. In Settings, enable **Hands-free replies** and grant optional phone state access. After a reply, speak within eight seconds or tap Stop. Tap the mascot to interrupt a task.
-3. Try “Show me how to open Settings.” Follow the blue ring and say “next” after tapping.
-4. Open **Scan & Explain** with a sample bill and ask for dates and amounts.
+> **Testing build** · The features below describe the current source. The APK link above follows the latest public release. The website simulates phone interactions in your browser.
 
-The website simulates sample flows. The latest download follows published tags. This branch includes changes awaiting device testing.
+### Try a conversation
+
+Open a test chat, tap the floating mascot and try these requests in order.
+
+| Say | Watch for |
+| --- | --- |
+| “Likh do main das minute mein aa raha hoon.” | A draft appears in the current chat. |
+| “English mein kar do.” | Ollie rewrites the same draft in English. |
+| “Thoda professional bana do.” | Review the new wording. You tap **Send** yourself. |
+
+Turn on **Conversation mode** for an eight-second follow-up window after replies. Optional **Hey Ollie** wake listening depends on the phone’s offline recognizer. Tap the bubble to interrupt speech or use **Stop** to end a task.
+
+### Three more ways to try Ollie
+
+- **Find a file.** Save a sample PDF named report.pdf and ask “Files mein report.pdf dhundho.” Check the viewer title.
+- **Learn a step.** Choose **Show Me** and ask for help with a visible button. Follow the blue ring and tap the control yourself.
+- **Understand a notice.** Open **Scan & Explain**, choose a sample bill and ask for dates and amounts. Check important details against the original.
 
 ## What Ollie Does
 
@@ -131,17 +144,28 @@ cd android-app
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-Install `app/build/outputs/apk/debug/app-debug.apk`. The production app uses the hosted proxy by default.
+Debug builds connect to http://127.0.0.1:8000 on the device. Start the backend first, then run these commands from android-app with an authorized USB device.
+
+    adb reverse tcp:8000 tcp:8000
+    adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+Release builds default to https://ollie-backend-7bou.onrender.com. Use -PollieBackendUrl=https://your-test-host.example to override the endpoint. Android requires matching signing certificates for in-place updates.
+
+### If Ollie cannot find a button
+
+1. Open the intended app and unlock the screen. For dual apps, choose the right instance yourself.
+2. Check **Settings → Accessibility → Ollie screen helper** on Android. After banking protection disables the service, only you can enable it again.
+3. Wait for the screen to load and retry with the visible label. Custom controls may have no accessible label. Use **Explain a screenshot** only with a cropped, non-sensitive image. The image goes to Sarvam for guidance and does not trigger taps.
 
 ## Verification and deployment
 
 From the repository root, run the following in PowerShell. The separate smoke script uses real Sarvam credits.
 
 ```powershell
-uv pip install --python backend-proxy/.venv/Scripts/python.exe pytest httpx2
+uv pip install --python backend-proxy/.venv/Scripts/python.exe pytest httpx
 cd backend-proxy
 .\.venv\Scripts\python.exe -m pytest tests
-.\.venv\Scripts\python.exe tests/smoke_test.py
+# .\.venv\Scripts\python.exe tests/smoke_test.py
 ```
 
 Use one Uvicorn worker. Per client IP the proxy allows 45 requests per minute, 360 per hour and two simultaneous voice sockets. Counters reset at restart. Trust forwarded addresses only from your hosting proxy. Multiple replicas require shared counters. Audio is limited to 2 MiB and 30 seconds, documents to 10 MiB.

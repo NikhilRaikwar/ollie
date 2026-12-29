@@ -39,6 +39,9 @@ internal object ScreenPolicy {
 
     private val privateClass = Regex("(?i)payment|checkout|banking|upipin|verifyotp|otpauth|pinentry|password")
     fun privateWindow(name: String) = protectedLabel(name) || privateClass.containsMatchIn(name)
+    /** Window-state events can lag navigation; only the currently exposed root is authoritative. */
+    fun readableWindow(rootClass: String, focusedControlProtected: Boolean) =
+        !privateWindow(rootClass) && !focusedControlProtected
 
     private val cloneLabel = Regex("(?i)whatsapp|instagram|telegram|व्हाट्स|इंस्टाग्राम")
     private val chooserHint = Regex("""(?i)resolveractivity|chooseractivity|dualappresolver|multiappresolver|cloneappchooser|doubleappactivity|multiappactivity|appcloneactivity|choose an instance|doubleinstance|multiappchooser|dualappchooser|appclonechooser|choose (?:an |the )?app|open with|complete action using|select (?:an )?app|select (?:a )?clone|ऐप चुनें|इससे खोलें""")

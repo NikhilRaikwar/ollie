@@ -86,6 +86,7 @@ class FloatingMascotOverlayService : Service() {
     private var voiceTurnActive = false
     private var lastSpoken = ""
     private var taskShowMe = false
+    private var awaitingChatDraftText = false
     private var spotlight: View? = null
     private var pointer: OlliePointerView? = null
     private var finishedReply = false
@@ -152,6 +153,9 @@ class FloatingMascotOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         voicePrefs.registerOnSharedPreferenceChangeListener(voiceChanged)
+        // Disable the old experimental background wake mode on upgraded installs.
+        voicePrefs.edit().putBoolean("wake", false).apply()
+        wakeListener.stop()
         Shield.changed = { blocked ->
             if (blocked) {
                 root?.visibility = View.GONE
@@ -170,7 +174,6 @@ class FloatingMascotOverlayService : Service() {
         isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         BackendClient.health(baseUrl) { /* silent Render warmup */ }
-        instance = this
         if (Settings.canDrawOverlays(this) && !Shield.active) showOverlay() else if (!Settings.canDrawOverlays(this)) stopSelf()
         if (Shield.active) root?.visibility = View.GONE
     }
@@ -221,7 +224,6 @@ class FloatingMascotOverlayService : Service() {
         confirmationView = null
         dismissTarget = null
         root = null
-        if (instance === this) instance = null
         isRunning = false
         coordinator.close()
         wakeListener.stop()
@@ -594,7 +596,7 @@ class FloatingMascotOverlayService : Service() {
             startRecording()
             return
         }
-        if (follow.stop(text)) { wakePaused = true; wakeListener.stop(); cancelCurrentTask(); setState("Ready"); return }
+        if (follow.stop(text)) { awaitingChatDraftText = false; wakePaused = true; wakeListener.stop(); cancelCurrentTask(); setState("Ready"); return }
         if (!PlannerScreen.safe(text) && (ScreenPolicy.protectedLabel(text) || DraftEdit.parse(text) != null)) {
             cancelCurrentTask(log = false)
             setState("Please handle private information yourself")
@@ -632,7 +634,19 @@ class FloatingMascotOverlayService : Service() {
             setState("Please handle this step yourself")
             return
         }
-        val edit = DraftEdit.parse(text)
+        val waitingForMessage = awaitingChatDraftText && !UniversalCommands.isNewCommand(text) && VoiceShortcuts.video(text) == null
+        awaitingChatDraftText = false
+        val edit = DraftEdit.response(text, waitingForMessage)
+        if (edit == null && ChatMemory.chat(foreground) && DraftEdit.needsMessageText(goal)) {
+            awaitingChatDraftText = true
+            val prompt = if (currentLanguage == "hi-IN" || currentLanguageStyle == "casual_hinglish")
+                "Main isi chat mein hoon. Jo message draft karna hai, uske exact words bol do. Main Send nahi dabaaunga."
+            else "I’ll keep this chat open. Tell me the exact message to draft, and you can review it before sending."
+            setTaskBusy(false)
+            setState(prompt)
+            speakText(prompt, taskGeneration)
+            return
+        }
         val pending = goalState
         if (edit == null && pending?.awaitingAnswerFor != null && !Guard.confirm(goal) && !goal.contains("brightness", true) && (!UniversalCommands.isNewCommand(goal) || EmailAddress.candidates(goal).isNotEmpty())) {
             if (!pending.answer(goal)) {
@@ -893,10 +907,8 @@ class FloatingMascotOverlayService : Service() {
             recover("Tap the text box you want to edit first.", "पहले जिस बॉक्स में लिखना है उस पर टैप करें।")
             return
         }
-        if (!ChatMemory.identifiable(screen) || !PlannerScreen.safe(field.text) ||
-            (ChatMemory.chat(screen.pkg) && origin == null) ||
-            !conversation.chat.allows(screen, field.text, now()) ||
-            (origin != null && origin.match(screen) == null)) {
+        if (!ChatMemory.safeDraftTarget(screen, field, origin) || !PlannerScreen.safe(field.text) ||
+            !conversation.chat.allows(screen, field.text, now())) {
             recover("The chat or draft changed. Please repeat the edit.", "चैट या ड्राफ्ट बदल गया। बदलाव फिर से बोलें।")
             return
         }
@@ -1787,6 +1799,7 @@ class FloatingMascotOverlayService : Service() {
 
     private fun cancelCurrentTask(clearContext: Boolean = true, log: Boolean = true) {
         taskCancelled = true
+        if (clearContext) awaitingChatDraftText = false
         coordinator.interrupt()
         handler.removeCallbacksAndMessages(null)
         stopAudio()
@@ -2243,7 +2256,7 @@ class FloatingMascotOverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ollie_bubble)
             .setContentTitle("Ollie is ready")
-            .setContentText("Tap Ollie or use hands-free voice if enabled")
+            .setContentText("Tap Ollie to talk; Conversation mode enables short follow-ups")
             .addAction(R.drawable.ollie_bubble, "Stop Ollie", stop)
             .setOngoing(true)
             .setContentIntent(openApp)
@@ -2260,6 +2273,5 @@ class FloatingMascotOverlayService : Service() {
         private const val NOTIFICATION_ID = 58
         @Volatile var isRunning: Boolean = false
             private set
-        @Volatile private var instance: FloatingMascotOverlayService? = null
     }
 }

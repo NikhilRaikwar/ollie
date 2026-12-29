@@ -41,6 +41,9 @@ class CoreExecutionTest {
         for (input in listOf(0x81, 0x91, 0xe1, 0x12)) assertTrue(ScreenPolicy.protectedField(false, input, ""))
         assertTrue(ScreenPolicy.protectedField(true, 0, ""))
         assertTrue(ScreenPolicy.privateWindow("app.PaymentActivity"))
+        assertTrue(ScreenPolicy.readableWindow("com.whatsapp.Conversation", false))
+        assertFalse(ScreenPolicy.readableWindow("com.whatsapp.PasswordActivity", false))
+        assertFalse(ScreenPolicy.readableWindow("com.whatsapp.Conversation", true))
         assertFalse(ScreenPolicy.protectedField(false, 1, "message_spinner"))
     }
 
@@ -98,6 +101,12 @@ class CoreExecutionTest {
         assertTrue(DraftEdit.parse("thoda professional bana de")!!.rewrite!!.contains("professional"))
         assertTrue(DraftEdit.parse("short kar de")!!.rewrite!!.contains("Shorten"))
         assertNull(DraftEdit.parse("open YouTube shorts"))
+        assertEquals("kal milte hain", DraftEdit.parse("message likh do kal milte hain")?.literal)
+        assertNull(DraftEdit.parse("write a message to Shivam"))
+        assertTrue(DraftEdit.needsMessageText("msg likhne bola"))
+        assertTrue(DraftEdit.needsMessageText("write a message"))
+        assertEquals("kal milte hain", DraftEdit.response("kal milte hain", true)?.literal)
+        assertNull(DraftEdit.response("open YouTube", false))
     }
 
     @Test fun keyboardDismissalRequiresARealObstruction() {

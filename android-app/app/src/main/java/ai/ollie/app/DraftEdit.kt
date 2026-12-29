@@ -4,6 +4,9 @@ package ai.ollie.app
 internal data class DraftEdit(val literal: String? = null, val rewrite: String? = null) {
     companion object {
         private val dictate = Regex("""(?is)^(?:please\s+)?(?:(?:yahan|yaha|here|यहाँ|यहां|isme|इसमें)\s+)?(?:type|write|likh(?:o)?|लिखो?|टाइप|लिहा|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲେଖ)(?:\s+(?:de|do|karo|kar do|kar de|kr do|kr de|कर दो|कर दे|करो|दे|दो))?(?:\s+(?:ki|कि))?[\s,:]+(.+)$""")
+        private val chatDictate = Regex("""(?is)^(?:a\s+)?(?:message|msg|text|मैसेज|संदेश)\s+(?:likh\s+(?:do|de)|likh(?:o|na)?|लिख\s+(?:दो|दे)|लिख(?:ो|ना)?|write|type|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲੇખ)(?:\s+(?:ki|कि|that|saying))?[\s,:]+(.+)$""")
+        private val messageLead = Regex("""(?i)^(?:an?\s+)?(?:message|msg|text)\s+(?:to|for)\s+""")
+        private val emptyMessageRequest = Regex("""(?is)^(?:(?:please\s+)?(?:write|draft|compose|type)\s+(?:a\s+)?(?:message|msg|text)|(?:message|msg|text|मैसेज|संदेश)\s+(?:likh|likhna|likhne|लिख|लिखना|लिखने)(?:\s+(?:do|de|hai|है|bola|बोला|दो|दे))?)$""")
         private val change = Regex("""(?i)^(?:(?:please|make|it|this|this message|translate|to|into|isko|ise|thoda|इसे|इसको|थोड़ा|और|more|in)\s+)*(english|अंग्रेज़ी|अंग्रेजी|इंग्लिश|professional|प्रोफेशनल|प्रोफ़ेशनल|short(?:er|en)?|छोटा|शॉर्ट)(?:\s+(?:me|mein|kar|kr|do|de|bana|karo|कर|में|दे|दो|बना|करो|it|this|please))*[.!?।]*$""")
         fun parse(raw: String): DraftEdit? {
             val value = raw.trim()
@@ -26,9 +29,18 @@ internal data class DraftEdit(val literal: String? = null, val rewrite: String? 
                 }
                 return DraftEdit(rewrite = instruction)
             }
-            val text = dictate.matchEntire(value)?.groupValues?.get(1)?.trim() ?: return null
+            val text = chatDictate.matchEntire(value)?.groupValues?.get(1)?.trim()
+                ?: dictate.matchEntire(value)?.groupValues?.get(1)?.trim() ?: return null
             if (text.isEmpty() || Regex("""(?i)^(?:an? |the )?(?:e-?mail|mail)\b""").containsMatchIn(text)) return null
+            if (messageLead.containsMatchIn(text)) return null
             return DraftEdit(literal = text)
+        }
+
+        fun needsMessageText(raw: String) = emptyMessageRequest.matches(raw.trim())
+        fun response(raw: String, awaitingExactMessage: Boolean): DraftEdit? {
+            val value = raw.trim()
+            if (!awaitingExactMessage || value.isEmpty() || value.length >= 2000) return parse(value)
+            return DraftEdit(literal = value)
         }
     }
 }
@@ -36,6 +48,7 @@ internal data class DraftEdit(val literal: String? = null, val rewrite: String? 
 internal data class DraftTarget(val screen: LiveScreen, val field: IndexedNode) {
     fun match(fresh: LiveScreen, expected: String = field.text): IndexedNode? {
         if (!ChatMemory.identifiable(fresh) || !screen.sameDestination(fresh) || screen.editor() != field) return null
+        if (ChatMemory.chat(fresh.pkg) && !ChatMemory.composer(field)) return null
         return fresh.editor()?.takeIf {
             it.resourceId == field.resourceId && it.className == field.className &&
                 it.text == expected && (it.resourceId.isNotBlank() || it.hint == field.hint && it.focused == field.focused)

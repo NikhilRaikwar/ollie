@@ -33,4 +33,15 @@ class ChatMemoryTest {
         assertTrue(ChatMemory.matches("98765 43210", person, false))
         assertFalse(ChatMemory.matches("Shivam Kumar", person, true))
     }
+    @Test fun onlyAnIdentifiedCurrentChatComposerCanReceiveATypedDraft() {
+        val composer = IndexedNode("1", "com.whatsapp:id/entry", hint = "Message", editable = true, className = "EditText")
+        val current = chat.copy(editors = listOf(composer))
+        assertTrue(ChatMemory.safeDraftTarget(current, composer, null))
+        val focusedComposer = composer.copy(focused = true)
+        assertTrue(ChatMemory.safeDraftTarget(current.copy(title = "", keyboard = true, editors = listOf(focusedComposer)), focusedComposer, null))
+        assertFalse(ChatMemory.safeDraftTarget(current.copy(title = ""), composer, null))
+        assertFalse(ChatMemory.safeDraftTarget(current, composer.copy(resourceId = "search", hint = "Search"), null))
+        val staleOrigin = DraftTarget(current, composer)
+        assertFalse(ChatMemory.safeDraftTarget(current.copy(title = "Another chat"), composer, staleOrigin))
+    }
 }

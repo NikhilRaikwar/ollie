@@ -6,6 +6,9 @@ import org.json.JSONObject
 internal object PlannerScreen {
     private val code = Regex("""(?:\p{N}[ -]?){4,}""")
     private val chat = Regex("(?i)whatsapp|telegram|instagram|messag|messenger|signal|gmail|android.gm$")
+    private val newConversationControl = Regex("(?i)^(?:new\\s+(?:chat|message|conversation)|compose|start\\s+(?:a\\s+)?(?:new\\s+)?chat|नई चैट|नया चैट|नया संदेश|புதிய அரட்டை|ಹೊಸ ಚಾಟ್|പുതിയ ചാറ്റ്|కొత్త చాట్|নতুন চ্যাট|નવી ચેટ|ਨਵੀਂ ਚੈਟ|نیا چیٹ)$")
+    private val explicitNewConversation = Regex("(?i)\\b(?:new chat|new message|new conversation|start a chat|start a new chat|compose a new message)\\b")
+    private val localizedNewConversation = listOf("नई चैट", "नया चैट", "नया संदेश", "புதிய அரட்டை", "ಹೊಸ ಚಾಟ್", "പുതിയ ചാറ്റ്", "కొత్త చాట్", "নতুন চ্যাট", "નવી ચેટ", "ਨਵੀਂ ਚੈਟ", "نیا چیٹ")
     val search = Regex("(?i)search(?: files)?|find|look for|शोधा|ಹುಡುಕಿ|തിരയുക|వెతకండి|खोजें|ਖੋਜੋ|શોધો|ଖୋଜନ୍ତୁ|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ")
     private val navigation = Regex("(?i)search|new chat|back|more options|compose|chat|message|to|subject|खोजें|शोधा|ಹುಡುಕಿ|തിരയുക|தேடு|వెతకండి|সার্চ|શોધો|ਖੋਜ|ଖୋଜ")
     fun safe(text: String) = !ScreenPolicy.protectedLabel(text) && !code.containsMatchIn(text)
@@ -23,7 +26,11 @@ internal object PlannerScreen {
                 else -> ""
             })
             if (!safe(n.text)) return@mapNotNull null
-            fun allowed(s: String) = navigation.matches(s) || s.length >= 2 && goal.contains(s, true)
+            fun allowed(s: String): Boolean {
+                val askedForNewChat = explicitNewConversation.containsMatchIn(goal) || localizedNewConversation.any { goal.contains(it, true) }
+                if (privateChat && newConversationControl.matches(s.trim()) && !askedForNewChat) return false
+                return navigation.matches(s) || s.length >= 2 && goal.contains(s, true)
+            }
             val requested = n.labels.any(::allowed) || (!privateChat && n.labels.any { search.containsMatchIn(it) || it.endsWith(".pdf", true) })
             if (privateChat && !requested && !n.scrollable) return@mapNotNull null
             if (!(goal.startsWith("Read this screen aloud") || n.clickable || n.checkable || n.scrollable ||

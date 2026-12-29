@@ -34,8 +34,13 @@ internal class ChatMemory {
 
     companion object {
         fun chat(pkg: String) = Regex("whatsapp|instagram|telegram|messag|signal|messenger").containsMatchIn(pkg)
+        fun composer(field: IndexedNode) = Regex("(?i)(?:^|[^a-z])(?:entry|message|chat|reply|composer|compose)(?:[^a-z]|$)")
+            .containsMatchIn((field.resourceId.substringAfterLast('/') + " " + field.hint + " " + field.description).replace('_', ' '))
         fun identifiable(screen: LiveScreen) = !screen.dialog && !screen.chooser &&
-            (!chat(screen.pkg) || screen.title.trim().lowercase() !in setOf("", "whatsapp", "chats", "messages", "instagram", "telegram", "search", "new chat"))
+            (!chat(screen.pkg) || screen.title.trim().lowercase() !in setOf("", "whatsapp", "chats", "messages", "instagram", "telegram", "search", "new chat") ||
+                screen.editor()?.let { it.focused && composer(it) } == true)
+        fun safeDraftTarget(screen: LiveScreen, field: IndexedNode, origin: DraftTarget?): Boolean =
+            identifiable(screen) && (!chat(screen.pkg) || composer(field)) && (origin == null || origin.match(screen) != null)
         fun matches(title: String, person: ContactActions.Match, unique: Boolean): Boolean {
             if (title.isBlank()) return false
             if (unique && title.trim().equals(person.name.trim(), true)) return true

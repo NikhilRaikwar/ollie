@@ -50,8 +50,10 @@ class OllieAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return null
         if (ScreenPolicy.paymentScreen(pkg, root.className?.toString().orEmpty()) ||
             (pkg == windowPackage && ScreenPolicy.paymentScreen(pkg, windowClass))) { block(); return null }
-        if (ScreenPolicy.privateWindow(root.className?.toString().orEmpty()) || root.protectedControl() || root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.protectedControl() == true ||
-            (pkg == windowPackage && ScreenPolicy.privateWindow(windowClass))) return null
+        // A lock/password Activity event may arrive late or remain cached after
+        // WhatsApp unlocks. Trust the fresh active root and focused field only.
+        if (!ScreenPolicy.readableWindow(root.className?.toString().orEmpty(),
+                root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.protectedControl() == true)) return null
         root
     }.getOrNull()
 
@@ -133,7 +135,7 @@ class OllieAccessibilityService : AccessibilityService() {
     fun snapshotActiveWindow(): JSONObject = runCatching {
         val root = safeRoot() ?: return screenIndex.snapshot(null)
         val pkg = root.packageName.toString()
-        val activity = if (pkg == windowPackage) windowClass else ""
+        val activity = root.className?.toString().orEmpty()
         val keyboard = windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
         val dialog = root.window?.let { win ->
             val bounds = Rect().also(win::getBoundsInScreen)

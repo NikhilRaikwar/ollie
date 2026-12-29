@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Remove the unreliable always-listening wake preference on upgrade.
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("wake", false).apply()
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
@@ -322,11 +324,9 @@ private fun OllieApp(onRefresh: ((() -> Unit) -> Unit)) {
             legalPage != null -> LegalScreen(legalPage!!, Modifier.padding(inset), onBack = { legalPage = null })
             settingsOpen -> SettingsScreen(
                 modifier = Modifier.padding(inset),
-                permissionsRevision = permissionsRevision,
                 scanLanguage = scanLanguage,
                 onPickLanguage = { languagePicker = true },
-                running = overlayRunning, activityLog = activityLog,
-                onVoiceChange = { permissionsRevision++ },
+                activityLog = activityLog,
                 onFeedback = { feedbackOpen = true },
                 updateLabel = if (checking) "Checking…" else updateStatus,
                 onUpdate = { if (update == null) checkRelease(true) else downloadRelease() },
@@ -522,23 +522,16 @@ private fun HomeScreen(
             }
             IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Settings", tint = Ink) }
         }
-        val voicePrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val strictWake = voicePrefs.getBoolean("strict_wake", true)
-        val phrase = if (strictWake) "Hey Ollie" else "Ollie"
-        val voiceOn = voicePrefs.getBoolean("wake", false) &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         val paused = bankingPause != BankingPause.IDLE
         val hindi = language == "hi-IN"
         Surface(color = SoftBlue, shape = RoundedCornerShape(26.dp)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(when {
                     paused -> "Banking pause"
-                    overlayRunning && voiceOn -> if (hindi) "“$phrase” बोलें" else "Say “$phrase”"
                     overlayRunning -> if (hindi) "ऑली तैयार है" else "Ollie is awake"
                     else -> if (hindi) "आज क्या करना है?" else "What can I help with?"
                 }, color = Ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 if (!paused) Text(when {
-                    voiceOn -> if (hindi) "जैसे “$phrase, यूट्यूब खोलो”" else "Try “$phrase, open YouTube”"
                     overlayRunning -> if (hindi) "बोलने के लिए बबल दबाएँ।" else "Tap the floating bubble and speak."
                     else -> if (hindi) "ऑली को जगाएँ, फिर बबल दबाकर बोलें।" else "Wake Ollie, then tap the bubble to talk."
                 }, color = Ink, fontSize = 15.sp)
@@ -614,12 +607,9 @@ private fun ActivityCard(entry: ActivityEntry) {
 @Composable
 private fun SettingsScreen(
     modifier: Modifier,
-    permissionsRevision: Int,
     scanLanguage: String,
     onPickLanguage: () -> Unit,
-    running: Boolean,
     activityLog: List<ActivityEntry>,
-    onVoiceChange: () -> Unit,
     onFeedback: () -> Unit,
     updateLabel: String,
     onUpdate: () -> Unit,
@@ -634,9 +624,6 @@ private fun SettingsScreen(
     val micReady = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val overlayReady = Settings.canDrawOverlays(context)
     val accessibilityReady = isAccessibilityEnabled(context)
-    @Suppress("UNUSED_VARIABLE") val refresh = permissionsRevision
-
-
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Ink) }
@@ -648,23 +635,8 @@ private fun SettingsScreen(
             PolicyButton(updateLabel, onClick = onUpdate)
             PolicyButton("Send feedback", onClick = onFeedback)
         }
-        val wakeEnabled = followPrefs.getBoolean("wake", false)
-        var strict by remember { mutableStateOf(followPrefs.getBoolean("strict_wake", true)) }
-        SettingsCard("Voice activation", "Voice wake runs only while Ollie is awake. Phone access lets it pause during calls.") {
-            VoiceControls(running, permissionsRevision, onVoiceChange)
+        SettingsCard("Tap to talk", "Tap the bubble to start. Optional Conversation mode listens for 8 seconds after replies; there is no background wake phrase.") {
             PolicyButton("Reply language · " + VoiceOptions.languages[scanLanguage], onClick = onPickLanguage)
-            if (wakeEnabled) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Require “Hey Ollie”", Modifier.weight(1f), color = Ink)
-                    androidx.compose.material3.Switch(checked = strict, onCheckedChange = {
-                        strict = it
-                        followPrefs.edit().putBoolean("strict_wake", it).apply()
-                    })
-                }
-                Text(if (strict) "Best for noisy rooms. Say “Hey Ollie” to start."
-                    else "Say “Ollie” before each request. Short names can trigger by mistake.",
-                    color = Muted, fontSize = 13.sp)
-            }
         }
         var contacts by remember { mutableStateOf(followPrefs.getBoolean("contacts", false) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) }
@@ -783,7 +755,7 @@ private fun LegalScreen(page: LegalPage, modifier: Modifier, onBack: () -> Unit)
 
 private const val privacyPolicy = """Ollie checks GitHub for new releases on startup at most twice a day, or when you request a check. Feedback you choose to send is delivered to the developer through Resend. Do not include sensitive information.
 
-Ollie is a voice-first phone helper. It uses your microphone after you tap Ollie and during optional eight-second follow-ups. Optional wake listening checks for “Hey Ollie” or “Ollie” on device while idle and, with Conversation mode enabled, during tasks. It pauses during replies and media playback. Conversation mode allows eight-second follow-ups without a wake phrase. Wake audio stays local. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
+Ollie is a voice-first phone helper. It uses your microphone after you tap the Ollie bubble and, if you opt in, during an eight-second follow-up window after replies. It does not listen for a wake phrase in the background. Commands can include names you speak. Optional contact lookup uses your address book locally. Only the selected number and draft are passed to the chosen calling or messaging app. The short recording is sent over HTTPS to the Ollie backend, then processed by Sarvam Saaras for transcription, Sarvam 105B for planning, and Bulbul for spoken replies. The app removes its temporary audio file after the request.
 
 When you ask Ollie to help with another app, Ollie may send a compact snapshot of visible screen controls to its backend so it can identify the next step. Password and OTP fields are redacted when Android exposes those labels. Ollie checks foreground app identity to hide the overlay and stop tasks in recognized banking apps. It does not collect their screen contents. Recognized banking screens or Pause for UPI / Banking stop the bubble and ask Android to disable Ollie screen helper. Only you can turn it back on in Settings.
 
@@ -801,7 +773,7 @@ private const val accessibilityDisclosure = """Ollie uses Android Accessibility 
 
 When you request help, a compact snapshot of visible controls may be sent to the Ollie backend and processed by Sarvam to identify the next step. Ollie does not run a background screen-monitoring loop.
 
-You can turn off Ollie screen helper at any time in Android Settings > Accessibility. Optional hands-free mode listens for eight seconds after replies. Tap Stop to end it."""
+You can turn off Ollie screen helper at any time in Android Settings > Accessibility. The microphone starts after you tap Ollie; optional Conversation mode listens for eight seconds after a reply. Tap Stop to end it."""
 
 private const val dataPolicy = """Permission                         Why Ollie asks
 READ_CONTACTS                      Finds contacts locally when you opt in.

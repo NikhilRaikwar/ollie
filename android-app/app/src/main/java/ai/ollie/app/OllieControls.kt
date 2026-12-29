@@ -3,8 +3,6 @@ package ai.ollie.app
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -13,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -89,62 +86,6 @@ internal fun ConversationControls(language: String, pickLanguage: () -> Unit, re
             explain = false
             if (phoneGranted) save(true) else permission.launch(Manifest.permission.READ_PHONE_STATE)
         }) { Text("Enable") } },
-        dismissButton = { TextButton(onClick = { explain = false }) { Text("Not now") } })
-}
-
-@Composable
-internal fun VoiceControls(running: Boolean,
-                          revision: Int, onChange: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = context.getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE)
-    val supported = remember { Build.VERSION.SDK_INT >= 31 &&
-        runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false) }
-    fun granted(name: String) = ContextCompat.checkSelfPermission(context, name) == PackageManager.PERMISSION_GRANTED
-    @Suppress("UNUSED_VARIABLE") val refresh = revision
-    val phrase = if (prefs.getBoolean("strict_wake", true)) "Hey Ollie" else "Ollie"
-    val enabled = prefs.getBoolean("wake", false) && supported &&
-        granted(Manifest.permission.READ_PHONE_STATE) && granted(Manifest.permission.RECORD_AUDIO)
-    var explain by remember { mutableStateOf(false) }
-    var denied by remember { mutableStateOf(false) }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        denied = !granted(Manifest.permission.READ_PHONE_STATE) || !granted(Manifest.permission.RECORD_AUDIO)
-        if (!denied) {
-            prefs.edit().putBoolean("follow", false).putBoolean("wake", true).apply()
-            onChange()
-        }
-    }
-    Surface(color = Color.White, shape = RoundedCornerShape(22.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = DeepBlue)
-                Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
-                    Text("Say “$phrase”", color = Ink)
-                    Text(when {
-                        !supported -> "Offline voice unavailable. Tap the bubble."
-                        denied -> "Allow microphone and phone access."
-                        enabled && !running -> "Wake Ollie once to start"
-                        enabled && prefs.getBoolean("conversation", false) -> "Follow up within 8 seconds"
-                        enabled -> "Say the name each time"
-                        else -> "Talk without tapping"
-                    }, color = Muted, fontSize = 12.sp)
-                }
-                Switch(checked = enabled, enabled = supported, onCheckedChange = {
-                    if (it) explain = true
-                    else {
-                        prefs.edit().putBoolean("wake", false).putBoolean("follow", false).apply()
-                        onChange()
-                    }
-                })
-            }
-        }
-    }
-    if (explain) AlertDialog(onDismissRequest = { explain = false },
-        title = { Text("Say “$phrase” to start") },
-        text = { Text("While awake, Ollie uses your phone’s offline speech recognition to hear its name. Commands go to Sarvam AI. Conversation mode allows 8-second follow-ups without the name. With Conversation mode on, say “Hey Ollie” to interrupt a task. During replies, tap the bubble to interrupt. Voice wake pauses during replies and media playback. Phone access pauses listening during calls. This uses extra battery. Stop Ollie to end listening.") },
-        confirmButton = { TextButton(onClick = {
-            explain = false
-            permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE))
-        }) { Text("Enable voice wake") } },
         dismissButton = { TextButton(onClick = { explain = false }) { Text("Not now") } })
 }
 

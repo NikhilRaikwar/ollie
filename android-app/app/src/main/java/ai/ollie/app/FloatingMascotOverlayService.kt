@@ -668,7 +668,9 @@ class FloatingMascotOverlayService : Service() {
         val expectedChat = awaitingChatScreen.takeIf { waitingForMessage }
         awaitingChatDraftText = false
         awaitingChatScreen = null
-        val edit = DraftEdit.response(text, waitingForMessage)
+        val replyHere = if (!waitingForMessage && ChatMemory.chat(foreground)) DraftEdit.replyHere(text) else null
+        val edit = replyHere?.takeIf { it.isNotBlank() }?.let { DraftEdit(literal = it) }
+            ?: DraftEdit.response(text, waitingForMessage)
         if (waitingForMessage && expectedChat != null) {
             val screen = OllieAccessibilityService.current()?.liveScreen()
             if (screen == null || !ChatMemory.chat(screen.pkg) || !expectedChat.sameDestination(screen)) {
@@ -679,7 +681,7 @@ class FloatingMascotOverlayService : Service() {
         val currentChat = OllieAccessibilityService.current()?.liveScreen()?.takeIf {
             ChatMemory.chat(it.pkg) && ChatMemory.identifiable(it)
         }
-        if (edit == null && ChatMemory.chat(foreground) && DraftEdit.needsMessageText(goal)) {
+        if (edit == null && ChatMemory.chat(foreground) && (replyHere != null || DraftEdit.needsMessageText(goal))) {
             if (currentChat?.editor()?.let(ChatMemory::composer) != true) {
                 recover("Open the chat and tap its message box first. I will not choose a chat for you.",
                     "पहले चैट खोलकर उसके संदेश बॉक्स पर टैप करें। मैं अपनी तरफ़ से चैट नहीं चुनूँगा।")

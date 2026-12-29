@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatMemoryTest {
+    @Test fun contextualReplyDoesNotStealNamedRequests() {
+        assertEquals("", DraftEdit.replyHere("isko reply kar do"))
+        assertEquals("kal milte hain", DraftEdit.replyHere("reply karo ki kal milte hain"))
+        assertEquals("ठीक है", DraftEdit.replyHere("इसको जवाब दो कि ठीक है"))
+        assertNull(DraftEdit.replyHere("message Ravi saying hello"))
+        assertNull(DraftEdit.replyHere("reply to another chat"))
+    }
     @Test fun channelAndRecipientOrderAndRewrite() {
         val request = VoiceShortcuts.ContactRequest("Ravi", "kal aana")
         assertEquals(request, VoiceShortcuts.currentChatMessage("Hey Ollie, Ravi ko WhatsApp par likho kal aana"))

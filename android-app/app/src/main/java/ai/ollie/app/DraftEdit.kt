@@ -6,6 +6,11 @@ internal data class DraftEdit(val literal: String? = null, val rewrite: String? 
         !showMe || (rewrite != null && currentChatComposer)
 
     companion object {
+        private val replyHere = Regex("""(?i)^(?:(?:please|yahan|yaha|here|इसमें|यहाँ|इसे|इसको|उसे|isko|ise|usse|use|isi chat mein|is chat me|in this chat)\s+)*(?:reply|respond|message|msg|मैसेज|जवाब|रिप्लाई|संदेश)(?:\s+(?:to this|to him|to her|karo|kar do|kar de|kr|krdo|likh do|likho|do|de|करो|कर दो|दे|दो|लिखो|लिख दो))?(?:[,:]?\s+(?:ki|कि|that|saying|with)\s+(.+)|[:,]\s*(.+))?$""")
+        fun replyHere(raw: String): String? {
+            val match = replyHere.matchEntire(raw.trim().trimEnd('.', '!', '।')) ?: return null
+            return match.groupValues.drop(1).firstOrNull { it.isNotBlank() }.orEmpty()
+        }
         private val dictate = Regex("""(?is)^(?:please\s+)?(?:(?:yahan|yaha|here|यहाँ|यहां|isme|इसमें)\s+)?(?:type|write|likh(?:o)?|लिखो?|टाइप|लिहा|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲେଖ)(?:\s+(?:de|do|karo|kar do|kar de|kr do|kr de|कर दो|कर दे|करो|दे|दो))?(?:\s+(?:ki|कि))?[\s,:]+(.+)$""")
         private val chatDictate = Regex("""(?is)^(?:a\s+)?(?:message|msg|text|मैसेज|संदेश)\s+(?:likh\s+(?:do|de)|likh(?:o|na)?|लिख\s+(?:दो|दे)|लिख(?:ो|ना)?|write|type|எழுது|రాయండి|লিখুন|લખો|ಬರೆಯಿರಿ|എഴുതൂ|ਲਿਖੋ|ଲੇખ)(?:\s+(?:ki|कि|that|saying))?[\s,:]+(.+)$""")
         private val messageLead = Regex("""(?i)^(?:an?\s+)?(?:message|msg|text)\s+(?:to|for)\s+""")

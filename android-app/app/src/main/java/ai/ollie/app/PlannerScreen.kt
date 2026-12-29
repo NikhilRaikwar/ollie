@@ -56,6 +56,10 @@ internal object PlannerScreen {
         val last = history.optJSONObject(history.length() - 1)
         listOf("slots", "filled_fields", "raw_goal").forEach { state.remove(it) }
         state.put("screen", JSONObject().put("has_title", screen.title.isNotBlank())
+            .put("current_app", screen.pkg)
+            .put("chat_composer", ChatMemory.chat(screen.pkg) && ChatMemory.identifiable(screen) &&
+                screen.editor()?.let(ChatMemory::composer) == true)
+            .put("editable_field_available", screen.editor() != null)
             .put("title_matches_goal", screen.title.isNotBlank() && goal.contains(screen.title, true))
             .put("focused_editor", screen.editors.any { it.focused }).put("keyboard", screen.keyboard)
             .put("dialog", screen.dialog).put("chooser", screen.chooser).put("loading", screen.loading)

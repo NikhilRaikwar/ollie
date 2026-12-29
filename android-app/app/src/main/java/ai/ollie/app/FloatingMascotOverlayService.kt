@@ -41,10 +41,6 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 
-internal object OverlayVisibility {
-    fun shown(ollieForeground: Boolean, bankingShield: Boolean) = !ollieForeground && !bankingShield
-}
-
 class FloatingMascotOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
@@ -175,8 +171,8 @@ class FloatingMascotOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         BackendClient.health(baseUrl) { /* silent Render warmup */ }
         instance = this
-        if (Settings.canDrawOverlays(this) && OverlayVisibility.shown(appForeground, Shield.active)) showOverlay() else if (!Settings.canDrawOverlays(this)) stopSelf()
-        if (!OverlayVisibility.shown(appForeground, Shield.active)) root?.visibility = View.GONE
+        if (Settings.canDrawOverlays(this) && !Shield.active) showOverlay() else if (!Settings.canDrawOverlays(this)) stopSelf()
+        if (Shield.active) root?.visibility = View.GONE
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -2264,14 +2260,6 @@ class FloatingMascotOverlayService : Service() {
         private const val NOTIFICATION_ID = 58
         @Volatile var isRunning: Boolean = false
             private set
-        @Volatile private var appForeground: Boolean = false
         @Volatile private var instance: FloatingMascotOverlayService? = null
-
-        fun setAppForeground(foreground: Boolean) {
-            appForeground = foreground
-            instance?.let { service ->
-                service.root?.visibility = if (OverlayVisibility.shown(foreground, Shield.active)) View.VISIBLE else View.GONE
-            }
-        }
     }
 }

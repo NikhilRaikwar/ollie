@@ -57,3 +57,31 @@ def test_agent_step_legacy_optional_fields_keep_defaults(monkeypatch):
     assert request.goal_state is None
     assert request.generation_id == 0
     assert request.guide_mode is False
+
+
+def test_old_clients_receive_spoken_handoff_for_new_failure_actions(monkeypatch):
+    monkeypatch.delenv("OLLIE_APP_TOKEN", raising=False)
+    for failure in (main.NextAction.NEEDS_USER, main.NextAction.FAILED):
+        result = main.PlannedAction(action=failure, spoken_reply="Check the app.", reasoning_short="Missing control")
+        with patch.object(main, "sarvam_client", return_value=object()), patch.object(main, "_plan", return_value=result):
+            client = TestClient(main.app)
+            legacy = {"goal": "Open the Downloads tab", "step_history": [{"action": "tap", "target_text": "Downloads"}]}
+            old = client.post("/api/agent-step", json=legacy).json()
+            assert old["action"] == "ask_confirmation" and not old["requires_confirmation"]
+            assert not old["is_terminal"] and old["target_node_id"] is None
+            new = client.post("/api/agent-step", json={**legacy, "guide_mode": False}).json()
+            assert new["action"] == failure.value
+
+
+def test_navigation_requires_corresponding_control_and_device_verification():
+    def tab(goal):
+        action = main.PlannedAction(action="tap", target_text="Downloads", spoken_reply="Opening", reasoning_short="visible")
+        return main.finalize_plan(action, main.PlanRequest(goal=goal))
+
+    assert tab("Open the Downloads tab").is_terminal
+    assert not tab("Open Downloads and find my report").is_terminal
+    assert not tab("Open Favorites").is_terminal
+    done = main.PlannedAction(action="done", spoken_reply="Done", reasoning_short="model")
+    result = main.finalize_plan(done, main.PlanRequest(goal="Open the Downloads tab",
+                                step_history=[{"verified": True, "goal_met": False}]))
+    assert result.action == main.NextAction.NEEDS_USER

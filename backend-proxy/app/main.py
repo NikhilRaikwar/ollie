@@ -248,6 +248,16 @@ def finalize_plan(plan: PlannedAction, request: PlanRequest) -> PlannedAction:
                                     and match.target_node_id == plan.target_node_id
                                     and _file_search_submitted(query, request.step_history))
             return plan
+    if action == NextAction.TAP and not plan.requires_confirmation:
+        # A specific destination can finish navigation only if Android observes
+        # the requested title/selection. Do not let an arbitrary model tap end it.
+        label = (plan.target_text or "").strip().casefold()
+        clean = goal.strip(" .!?।").casefold()
+        plan.is_terminal = bool(label and re.fullmatch(
+            r"(?:please )?(?:open|select|switch to|go to|tap)(?: the)? " + re.escape(label) + r"(?: tab| page| section)?",
+            clean,
+        ))
+        return plan
     if action == NextAction.TAP and plan.is_terminal and plan.requires_confirmation:
         return plan
     if action == NextAction.OPEN_APP:
@@ -1366,6 +1376,7 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "service": "ollie-backend",
+        "agent_protocol": 2,
         "sarvam_configured": bool(os.getenv("SARVAM_API_KEY", "").strip()),
         "models": {"stt": STT_MODEL, "planner": LLM_MODEL, "tts": TTS_MODEL, "document_ai": "sarvam-vision-v1"},
     }
@@ -1406,6 +1417,14 @@ def create_agent_goal(request: GoalRequest) -> GoalPlan:
         raise HTTPException(status_code=502, detail="The task plan could not be prepared.") from None
 
 
+def client_plan(plan: PlannedAction, modern: bool) -> PlannedAction:
+    # v1.0.1 understands a spoken, non-actionable handoff but has no failure enum.
+    if not modern and plan.action in {NextAction.FAILED, NextAction.NEEDS_USER}:
+        return PlannedAction(action=NextAction.ASK_CONFIRMATION, requires_confirmation=False,
+                             spoken_reply=plan.spoken_reply, reasoning_short=plan.reasoning_short)
+    return plan
+
+
 @app.post("/api/agent-step", response_model=PlanResponse)
 @app.post("/api/plan", response_model=PlanResponse)
 def plan_next_action(request: PlanRequest) -> PlanResponse:
@@ -1415,7 +1434,8 @@ def plan_next_action(request: PlanRequest) -> PlanResponse:
         raise
     except Exception:
         raise HTTPException(status_code=502, detail="Sarvam 105B planning failed. Check the model, key, and credits.") from None
-    return PlanResponse(model=LLM_MODEL, **plan.model_dump())
+    compatible = client_plan(plan, "guide_mode" in request.model_fields_set)
+    return PlanResponse(model=LLM_MODEL, **compatible.model_dump())
 
 
 @app.post("/api/translate")
@@ -1590,6 +1610,7 @@ def voice_step(
         text = normalize_noisy_transcript(text)
         show_me = guide_mode or is_show_me_goal(text)
         planned = _plan(client, PlanRequest(goal=text, language_code=detected_language, language_style=language_style, current_package=current_package, ui_nodes=nodes, step_history=history, guide_mode=guide_mode))
+        planned = client_plan(planned, guide_mode)
         spoken = planned.spoken_reply
         spoken_audio = _synthesize(client, spoken, detected_language) if spoken.strip() and spoken != last_spoken else b""
         return {

@@ -73,6 +73,41 @@ def test_old_clients_receive_spoken_handoff_for_new_failure_actions(monkeypatch)
             assert new["action"] == failure.value
 
 
+def test_v101_done_and_ask_confirmation_actions_keep_their_contract(monkeypatch):
+    monkeypatch.delenv("OLLIE_APP_TOKEN", raising=False)
+    cases = [
+        (main.PlannedAction(action=main.NextAction.DONE, is_terminal=True, spoken_reply="Wi-Fi is off.",
+                            reasoning_short="Question answered."), "What is Wi-Fi?", "done", False),
+        (main.PlannedAction(action=main.NextAction.ASK_CONFIRMATION, target_text="Call Shivam",
+                            requires_confirmation=True, spoken_reply="Check the contact, then confirm.",
+                            reasoning_short="Call needs approval."), "Call Shivam", "ask_confirmation", True),
+    ]
+    for planned, goal, expected_action, needs_confirmation in cases:
+        with patch.object(main, "sarvam_client", return_value=object()), patch.object(main, "_plan", return_value=planned):
+            response = TestClient(main.app).post("/api/agent-step", json={"goal": goal})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["action"] == expected_action
+        assert body["requires_confirmation"] is needs_confirmation
+        assert body["spoken_reply"] == planned.spoken_reply
+
+
+def test_v101_failure_actions_are_non_actionable_while_protocol_two_keeps_reason(monkeypatch):
+    monkeypatch.delenv("OLLIE_APP_TOKEN", raising=False)
+    for failure in (main.NextAction.NEEDS_USER, main.NextAction.FAILED):
+        planned = main.PlannedAction(action=failure, spoken_reply="The message box is not visible.",
+                                     reasoning_short="Current screen is a chooser.")
+        with patch.object(main, "sarvam_client", return_value=object()), patch.object(main, "_plan", return_value=planned):
+            client = TestClient(main.app)
+            legacy = client.post("/api/agent-step", json={"goal": "Draft a WhatsApp message"}).json()
+            modern = client.post("/api/agent-step", json={"goal": "Draft a WhatsApp message", "guide_mode": False}).json()
+        assert legacy["action"] == "ask_confirmation"
+        assert legacy["requires_confirmation"] is False
+        assert legacy["spoken_reply"] == planned.spoken_reply
+        assert modern["action"] == failure.value
+        assert modern["spoken_reply"] == planned.spoken_reply
+
+
 def test_navigation_requires_corresponding_control_and_device_verification():
     def tab(goal):
         action = main.PlannedAction(action="tap", target_text="Downloads", spoken_reply="Opening", reasoning_short="visible")

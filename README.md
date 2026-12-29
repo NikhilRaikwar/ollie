@@ -44,13 +44,19 @@ Open a test chat, tap the floating mascot and try these requests in order.
 | “English mein kar do.” | Ollie rewrites the same draft in English. |
 | “Thoda professional bana do.” | Review the new wording. You tap **Send** yourself. |
 
-Turn on **Conversation mode** for an eight-second follow-up window after replies. Optional **Hey Ollie** wake listening depends on the phone’s offline recognizer. Tap the bubble to interrupt speech or use **Stop** to end a task.
+Tap the bubble to start each request. If you enable **Conversation mode**, Ollie listens for an eight-second follow-up after a reply. There is no background “Hey Ollie” wake listener. Tap the bubble to interrupt speech, or tap **Stop** to cancel a task.
 
 ### Three more ways to try Ollie
 
 - **Find a file.** Save a sample PDF named report.pdf and ask “Files mein report.pdf dhundho.” Check the viewer title.
 - **Learn a step.** Choose **Show Me** and ask for help with a visible button. Follow the blue ring and tap the control yourself.
 - **Understand a notice.** Open **Scan & Explain**, choose a sample bill and ask for dates and amounts. Check important details against the original.
+
+## Command coverage
+
+Ollie routes requests to open installed apps, search and play YouTube videos, find named files, navigate supported Android settings, draft or rewrite text in the current chat, prepare calls for your review, open URLs, and explain selected documents. It also supports screen questions and **Show Me** guidance on visible controls. Sending messages, placing calls, payments, and deletion stay behind explicit user review or are blocked.
+
+See the [command matrix](docs/command-matrix.md) for representative utterances, test coverage, and the iQOO live-screen checklist. Automated coverage does not guarantee that every third-party app exposes controls to Android Accessibility; device-specific failures must be reported with the missing screen/control.
 
 ## What Ollie Does
 
@@ -107,7 +113,7 @@ Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam, Punjabi an
 
 1. Download `ollie.apk` from [GitHub Releases](https://github.com/NikhilRaikwar/ollie/releases/latest).
 2. Install it, grant microphone and overlay access, and enable **Ollie screen helper** in Android Accessibility settings.
-3. Tap the floating Ollie plushie and speak naturally in your language.
+3. Open Ollie, grant the permissions you choose, wake the floating bubble, then tap it and speak naturally in your language. The microphone is not left listening for a wake phrase in the background.
 
 ## Local Development Setup
 
@@ -137,11 +143,11 @@ Run `npm run typecheck` and `npm run build` to verify the build.
 
 ### 3. Android
 
-Install JDK 17 and Android SDK Platform 35. Open `android-app/` in Android Studio, or from the repository root run
+Install JDK 17 and Android SDK Platform 35. Set `JAVA_HOME` and `ANDROID_HOME` to those installations. Open `android-app/` in Android Studio, or from the repository root run
 
 ```powershell
 cd android-app
-.\gradlew.bat testDebugUnitTest assembleDebug
+.\gradlew.bat testDebugUnitTest lint assembleDebug assembleRelease
 ```
 
 Debug builds connect to http://127.0.0.1:8000 on the device. Start the backend first, then run these commands from android-app with an authorized USB device.
@@ -149,7 +155,7 @@ Debug builds connect to http://127.0.0.1:8000 on the device. Start the backend f
     adb reverse tcp:8000 tcp:8000
     adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-Release builds default to https://ollie-backend-7bou.onrender.com. Use -PollieBackendUrl=https://your-test-host.example to override the endpoint. Android requires matching signing certificates for in-place updates.
+Release builds default to `https://ollie-backend-7bou.onrender.com`. Use `-PollieBackendUrl=https://your-test-host.example` to override either build. A local release build is signed only when the release keystore and signing environment variables are available; GitHub Actions produces the signed testing APK when its release signing secrets are configured. Android requires matching signing certificates for in-place updates.
 
 ### If Ollie cannot find a button
 

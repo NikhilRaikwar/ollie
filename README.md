@@ -117,6 +117,12 @@ Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam, Punjabi an
 
 ## Local Development Setup
 
+### Try a draft without sending
+
+Open your WhatsApp self-chat with an empty message box. Select **Do it for me** and tap the floating Ollie. Say “Likh do main 5 baje aaunga.” Check the draft, then say “Make it professional” and “Hindi mein likho” on separate turns. Tap the bubble again if the listening window has closed. Check that the time and chat stay the same. You control Send.
+
+For a named recipient, enable saved contact lookup and review the name and number before picking the chat. [See device checks and known gaps](docs/command-matrix.md).
+
 ### 1. Backend
 
 Install Python and uv. From the repository root, copy the example environment file and set `SARVAM_API_KEY` in your local `.env`.

@@ -28,13 +28,16 @@ This matrix separates automated contract coverage from physical-device verificat
 ## Current verification state
 
 - Backend tests are mocked/local; they do not spend Sarvam credits.
-- The latest local backend run passed **42 tests** before this matrix was added.
-- Landing typecheck and production build passed locally.
-- Android unit tests, lint, debug/release APK builds, live-screen checks, and the full multilingual device matrix have **not** been verified in this workspace yet because Java 17 is unavailable and no ADB device is connected.
-- Re-run all Android checks after JDK 17 is installed. Then execute the device acceptance column on the iQOO Z3 before treating the matrix as passed.
+- Latest local backend run: **42 passed** (`pytest -q --ignore=tests/smoke_test.py`). Paid Sarvam smoke calls were not run.
+- Android debug suite passed 95 tests. Both lint variants and APK builds passed. Release BuildConfig uses `https://ollie-backend-7bou.onrender.com`.
+- Landing: `npm run typecheck` and `npm run build` passed.
+- Device checks confirmed Home, Settings, Scan & Explain, language options, Accessibility status, and overlay permission. The full multilingual matrix is still pending.
+- Test in a self-chat. Leave Send untouched and check that the recipient and time stay unchanged after each rewrite.
 
 ## Device run record
 
 | Date / build | Device | Area | Result | Evidence / recovery note |
 | --- | --- | --- | --- | --- |
-| Pending | iQOO Z3 5G, Android 13 | All areas | Not yet run | Requires a fresh test APK and connected device. |
+| Current local debug build | iQOO Z3 5G, Android 13 | Home, Settings, Scan & Explain, language picker, permissions | Partial pass | Screens rendered; Accessibility service and overlay permission were enabled. |
+| 2026-12-29, before fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp named contact | Failed | Stayed on the chat list and targeted unrelated controls. Stopped the task. |
+| 2026-12-29, fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp self-chat | One user-confirmed sequence | Dictation, professional rewrite and Hindi rewrite. Does not establish recipient lookup or three consecutive full runs. |

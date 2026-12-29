@@ -54,7 +54,9 @@ internal object VoiceShortcuts {
     fun videoResult(title: String, resource: String, query: String): Boolean {
         if (excluded.containsMatchIn(title) || Guard.blocked(title) || Guard.confirm(title)) return false
         if (Regex("(?i)search|filter|chip|toolbar|shorts|avatar|menu|ad_slot|sponsored").containsMatchIn(resource)) return false
-        val terms = query.lowercase().split(Regex("""[^\p{L}\p{M}\p{N}]+""")).filter {
+        // Hindi possessives describe the requested song, not words required in its title.
+        val subject = query.replace(Regex("""(?i)\s+(?:ka|ke|ki|का|के|की)\s+(?:gaana|gana|song|songs|गाना|गाने)$"""), "")
+        val terms = subject.lowercase().split(Regex("""[^\p{L}\p{M}\p{N}]+""")).filter {
             it.length >= 2 && it !in setOf("song", "music", "video", "gaana", "गाना", "official", "the")
         }.distinct()
         val titleWords = title.lowercase().split(Regex("""[^\p{L}\p{M}\p{N}]+""")).toSet()

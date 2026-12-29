@@ -54,6 +54,8 @@ class AgentReliabilityTest {
         assertFalse(VoiceShortcuts.videoResult("Alan Walker Unfaded", "video_title", "Alan Walker Faded"))
         assertFalse(VoiceShortcuts.videoResult("Alan Walker Alone", "video_title", "Alan Walker Faded"))
         assertTrue(VoiceShortcuts.videoResult("Alan Walker Faded", "video_title", "Alan Walker Faded"))
+        assertTrue(VoiceShortcuts.videoResult("Live performance by Arijit Singh", "video_title", "Arijit Singh ka gaana"))
+        assertFalse(VoiceShortcuts.videoResult("Other Singh", "video_title", "Arijit Singh ka gaana"))
     }
 
     @Test fun followUpsBoundToAppAndTime() {

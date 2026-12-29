@@ -41,3 +41,4 @@ This matrix separates automated contract coverage from physical-device verificat
 | Current local debug build | iQOO Z3 5G, Android 13 | Home, Settings, Scan & Explain, language picker, permissions | Partial pass | Screens rendered; Accessibility service and overlay permission were enabled. |
 | 2026-12-29, before fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp named contact | Failed | Stayed on the chat list and targeted unrelated controls. Stopped the task. |
 | 2026-12-29, fb8f398 | iQOO Z3 5G, Android 13 | WhatsApp self-chat | One user-confirmed sequence | Dictation, professional rewrite and Hindi rewrite. Does not establish recipient lookup or three consecutive full runs. |
+| 2026-12-29, fb8f398 | iQOO Z3 5G, Android 13 | Self-chat repeats | Failed both repeats | User reported missed microphone input or interruption. Streak reset to zero. |

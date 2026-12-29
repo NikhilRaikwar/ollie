@@ -246,6 +246,8 @@ internal class VoiceCapture(
         } finally { releaseAudio() }
     }
 
+    fun waitingForSpeech() = synchronized(lock) { !heardSpeech && !hadFinal && !finishing.get() }
+
     fun finish() {
         if (!running.get() || !finishing.compareAndSet(false, true)) return
         runCatching { recorder?.stop() }

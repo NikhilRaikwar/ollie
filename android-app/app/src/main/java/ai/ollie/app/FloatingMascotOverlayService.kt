@@ -479,7 +479,13 @@ class FloatingMascotOverlayService : Service() {
     private fun onBubbleTap() {
         pausedByUser = false
         if (audioFocus.owns(AudioController.Owner.SCAN)) ScanSpeaker.stop()
-        if (voiceTurnActive) { voiceCapture?.finish(); return }
+        if (voiceTurnActive) {
+            val active = voiceCapture
+            if (active != null && !active.waitingForSpeech()) { active.finish(); return }
+            active?.stop()
+            voiceCapture = null
+            voiceTurnActive = false
+        }
         wakeListener.stop()
         if (taskBusy || speaking || awaitingAudio || streamPlayback != null || pendingAction != null || contactSheet != null) cancelCurrentTask(clearContext = false, log = false)
         wakePaused = false

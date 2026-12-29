@@ -4,8 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Feature builds use adb reverse tcp:8000 tcp:8000. No production fallback.
-val testBackendUrl = "http://127.0.0.1:8000"
+// The debug APK uses adb reverse. Release APKs point to the deployed API by default.
+// Override either build with -PollieBackendUrl=https://your-test-backend.example
+val backendUrlOverride = providers.gradleProperty("ollieBackendUrl").orNull?.trim()?.takeIf { it.isNotEmpty() }
+val debugBackendUrl = backendUrlOverride ?: "http://127.0.0.1:8000"
+val releaseBackendUrl = backendUrlOverride ?: "https://ollie-backend-7bou.onrender.com"
 val releaseKeystore = rootProject.file("app/ollie-release.jks")
 val releaseStorePassword = providers.environmentVariable("OLLIE_KEYSTORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("OLLIE_KEY_ALIAS").orNull
@@ -23,7 +26,7 @@ android {
         targetSdk = 35
         versionCode = 4
         versionName = "1.1.0"
-        buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$testBackendUrl\"")
+        buildConfigField("boolean", "OLLIE_BACKEND_URL_OVERRIDDEN", (backendUrlOverride != null).toString())
     }
 
     buildFeatures {
@@ -52,9 +55,13 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$debugBackendUrl\"")
+        }
         getByName("release") {
             isDebuggable = false
             isMinifyEnabled = false
+            buildConfigField("String", "OLLIE_BACKEND_BASE_URL", "\"$releaseBackendUrl\"")
             if (releaseSigningAvailable) signingConfig = signingConfigs.getByName("release")
         }
     }

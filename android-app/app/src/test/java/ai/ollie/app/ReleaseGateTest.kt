@@ -4,8 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleaseGateTest {
-    @Test fun testBuildCannotReachProduction() {
-        assertEquals("http://127.0.0.1:8000", BuildConfig.OLLIE_BACKEND_BASE_URL)
+    @Test fun buildUsesTheExpectedBackendForItsVariant() {
+        val local = "http://127.0.0.1:8000"
+        val production = "https://ollie-backend-7bou.onrender.com"
+        if (BuildConfig.BUILD_TYPE == "release") {
+            assertNotEquals(local, BuildConfig.OLLIE_BACKEND_BASE_URL)
+            assertFalse(BuildConfig.OLLIE_BACKEND_BASE_URL.startsWith("http://127.0.0.1"))
+            assertFalse(BuildConfig.OLLIE_BACKEND_BASE_URL.startsWith("http://localhost"))
+            if (!BuildConfig.OLLIE_BACKEND_URL_OVERRIDDEN) {
+                assertEquals(production, BuildConfig.OLLIE_BACKEND_BASE_URL)
+            }
+        } else if (!BuildConfig.OLLIE_BACKEND_URL_OVERRIDDEN) {
+            assertEquals(local, BuildConfig.OLLIE_BACKEND_BASE_URL)
+        }
     }
 
     @Test fun conversationTimeoutAndCallSuppression() {

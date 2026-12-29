@@ -534,7 +534,7 @@ class FloatingMascotOverlayService : Service() {
         }
         wakeListener.stop()
         recognitionStart = 0L
-        val capture = VoiceCapture(baseUrl, id, listener, auto) {
+        val capture = VoiceCapture(this, baseUrl, id, listener, auto) {
             audioFocus.owns(AudioController.Owner.MIC) && permitted() && safeMic(auto)
         }
         if (!audioFocus.acquire(AudioController.Owner.MIC) { capture.stop() }) return
@@ -1675,12 +1675,17 @@ class FloatingMascotOverlayService : Service() {
             conversation.clear()
             callPauseUntil = now() + 5000
         }
-        val service = OllieAccessibilityService.current()
-        val before = service?.snapshotActiveWindow()
-        val succeeded = service != null && !Shield.active && service.executeProposedAction(pending, userConfirmed = true)
+        val service = OllieAccessibilityService.current() ?: run {
+            pendingAction = null
+            PendingActionController.clear()
+            recover("That control moved. Review the screen.", "बटन बदल गया। स्क्रीन देखें।")
+            return
+        }
+        val before = service.snapshotActiveWindow()
+        val succeeded = !Shield.active && service.executeProposedAction(pending, userConfirmed = true)
         pendingAction = null
         PendingActionController.clear()
-        if (!succeeded || service == null) {
+        if (!succeeded) {
             recover("That control moved. Review the screen.", "बटन बदल गया। स्क्रीन देखें।")
             return
         }

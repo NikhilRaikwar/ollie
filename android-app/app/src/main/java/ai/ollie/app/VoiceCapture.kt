@@ -1,5 +1,8 @@
 package ai.ollie.app
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -24,6 +27,7 @@ import kotlin.math.sqrt
 
 /** User-started PCM session. Batch is an explicit fallback if streaming is unavailable. */
 internal class VoiceCapture(
+    private val context: Context,
     private val baseUrl: String,
     private val generation: Long,
     private val listener: Listener,
@@ -91,6 +95,9 @@ internal class VoiceCapture(
     private val activity = SpeechActivity()
 
     fun start(): Boolean {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minimum <= 0) return false
         val audio = runCatching {

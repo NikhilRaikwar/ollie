@@ -37,9 +37,10 @@ jobs:
         working-directory: android-app
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest lintDebug --no-daemon
+          ./gradlew testDebugUnitTest testReleaseUnitTest lintDebug lintRelease --no-daemon
 
-      - name: Build signed APK (debug allowed only on ordinary branch pushes)
+      - name: Build APK and report signing status
+        id: apk
         working-directory: android-app
         env:
           OLLIE_KEYSTORE_BASE64: ${{ secrets.OLLIE_KEYSTORE_BASE64 }}
@@ -49,7 +50,11 @@ jobs:
         run: |
           set -euo pipefail
           trap 'rm -f app/ollie-release.jks' EXIT
-          if [ -n "$OLLIE_KEYSTORE_BASE64" ] && [ -n "$OLLIE_KEYSTORE_PASSWORD" ] && [ -n "$OLLIE_KEY_ALIAS" ] && [ -n "$OLLIE_KEY_PASSWORD" ]; then
+          missing=()
+          for name in OLLIE_KEYSTORE_BASE64 OLLIE_KEYSTORE_PASSWORD OLLIE_KEY_ALIAS OLLIE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
             printf '%s' "$OLLIE_KEYSTORE_BASE64" | base64 --decode > app/ollie-release.jks
             chmod 600 app/ollie-release.jks
             ./gradlew :app:assembleRelease --no-daemon
@@ -58,18 +63,26 @@ jobs:
             cert="$("$signer" verify --print-certs ../ollie.apk)"
             if grep -qi "CN=Android Debug" <<< "$cert"; then exit 1; fi
             grep 'certificate SHA-256 digest:' <<< "$cert"
+            echo 'signing_type=release-signed' >> "$GITHUB_OUTPUT"
+            echo 'Built a release-signed APK.' >> "$GITHUB_STEP_SUMMARY"
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "Release signing is required for manual and tagged builds."
+            missing_list="$(IFS=', '; echo "${missing[*]}")"
+            echo "::error title=Release signing secrets are missing::Add these repository secrets: ${missing_list}"
+            echo "Release APK build blocked. Add repository secrets: ${missing_list}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
-            ./gradlew :app:assembleDebug --no-daemon
+            ./gradlew :app:assembleDebug -PollieBackendUrl=https://ollie-backend-7bou.onrender.com --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../ollie.apk
+            echo 'signing_type=debug-signed' >> "$GITHUB_OUTPUT"
+            missing_list="$(IFS=', '; echo "${missing[*]}")"
+            echo "::warning title=Release signing secrets are missing::Main push produced a downloadable debug-signed APK. To build release-signed APKs, add repository secrets: ${missing_list}"
+            echo "Main push produced a debug-signed APK. Missing release signing secrets: ${missing_list}. Add all four repository secrets: OLLIE_KEYSTORE_BASE64, OLLIE_KEYSTORE_PASSWORD, OLLIE_KEY_ALIAS, OLLIE_KEY_PASSWORD." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ollie-apk
+          name: ollie-apk-${{ steps.apk.outputs.signing_type }}
           path: ollie.apk
           if-no-files-found: error
           retention-days: 30
@@ -84,7 +97,7 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: ollie-apk
+          name: ollie-apk-release-signed
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

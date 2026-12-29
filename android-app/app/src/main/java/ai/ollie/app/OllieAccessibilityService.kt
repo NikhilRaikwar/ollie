@@ -108,11 +108,13 @@ class OllieAccessibilityService : AccessibilityService() {
         if (!stoppingForBanking && event != null) {
             observeWindow(event)
             if (Shield.active || ScreenPolicy.banking(event.packageName?.toString().orEmpty())) return
+            // Keep the banking detector above active. Ignore ordinary click metadata while asleep.
+            if (!FloatingMascotOverlayService.isRunning) return
             val sequence = mutableUiEvents.value + 1
             if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED) {
                 val source = runCatching { event.source }.getOrNull()
                 val bounds = Rect()
-                source?.getBoundsInScreen(bounds)
+                runCatching { if (source?.protectedControl() == false) source.getBoundsInScreen(bounds) }
                 if (!bounds.isEmpty) lastClick = ClickObservation(sequence, event.packageName?.toString().orEmpty(), bounds)
             }
             mutableUiEvents.value = sequence

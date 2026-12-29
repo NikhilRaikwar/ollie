@@ -5,16 +5,26 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal data class Turn(val intent: String, val reply: String, val app: String)
-internal class Conversation {
+internal class Conversation(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private var lastTurn: Long? = null
+    fun expire() {
+        val last = lastTurn ?: return
+        if (clock() - last >= 60000) clear()
+    }
     val chat = ChatMemory()
-    fun clear() { turns.clear(); chat.clear() }
+    fun clear() { turns.clear(); chat.clear(); lastTurn = null }
     val turns = ArrayDeque<Turn>()
     fun remember(intent: String, reply: String, app: String) {
+        expire()
+        lastTurn = clock()
         if (!PlannerScreen.safe(intent) || !PlannerScreen.safe(reply)) return
         if (turns.size >= 4) turns.removeFirst()
         turns.addLast(Turn(intent.take(240), reply.take(240), app.take(160)))
     }
-    fun json() = JSONArray(turns.map { JSONObject().put("intent", it.intent).put("reply", it.reply).put("app", it.app) })
+    fun json(): JSONArray {
+        expire()
+        return JSONArray(turns.map { JSONObject().put("intent", it.intent).put("reply", it.reply).put("app", it.app) })
+    }
 }
 
 internal class GoalState(

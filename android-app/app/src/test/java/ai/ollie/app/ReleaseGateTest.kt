@@ -22,7 +22,8 @@ class ReleaseGateTest {
     @Test fun searchMetadataSurvivesRedactionWithoutContents() {
         val editor = IndexedNode("edit", description = "ಹುಡುಕಿ", text = "old query", editable = true)
         val node = PlannerScreen.select("com.google.android.apps.nbu.files", listOf(editor), "Find a file").single()
-        assertEquals("Search", node.hint)
+        assertEquals("ಹುಡುಕಿ", node.hint)
+        assertNotNull(NodeMatching.resolve(listOf(editor), node.id, node.hint, editable = true))
         assertTrue(node.text.isEmpty() && node.description.isEmpty())
         assertTrue(ScreenPolicy.protectedLabel("ಪಾಸ್‌ವರ್ಡ್"))
     }

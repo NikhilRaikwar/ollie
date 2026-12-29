@@ -6,7 +6,7 @@ import org.json.JSONObject
 internal object PlannerScreen {
     private val code = Regex("""(?:\p{N}[ -]?){4,}""")
     private val chat = Regex("(?i)whatsapp|telegram|instagram|messag|messenger|signal|gmail|android.gm$")
-    val search = Regex("(?i)search|find|look for|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ")
+    val search = Regex("(?i)search(?: files)?|find|look for|शोधा|ಹುಡುಕಿ|തിരയുക|వెతకండి|खोजें|ਖੋਜੋ|શોધો|ଖୋଜନ୍ତୁ|खोज|ढूंढ|शोध|தேடு|தேட|వెత|খুঁজ|অনুসন্ধান|সার্চ|શોધ|ಹುಡು|തിരയ|തിരയുക|ਖੋਜ|ਲੱਭ|ଖୋଜ")
     private val navigation = Regex("(?i)search|new chat|back|more options|compose|chat|message|to|subject|खोजें|शोधा|ಹುಡುಕಿ|തിരയുക|தேடு|వెతకండి|সার্চ|શોધો|ਖੋਜ|ଖୋଜ")
     fun safe(text: String) = !ScreenPolicy.protectedLabel(text) && !code.containsMatchIn(text)
 
@@ -17,7 +17,11 @@ internal object PlannerScreen {
         return nodes.mapNotNull { n ->
             if (!n.visible || !n.enabled || !safe(n.resourceId.substringAfterLast('/')) ||
                 !safe(n.hint) || !safe(n.description)) return@mapNotNull null
-            if (n.editable) return@mapNotNull n.copy(text = "", description = "", hint = if (search.containsMatchIn(n.description)) "Search" else n.hint.take(60))
+            if (n.editable) return@mapNotNull n.copy(text = "", description = "", hint = when {
+                n.hint.isNotBlank() -> n.hint.take(60)
+                n.description.length <= 40 && search.matches(n.description) -> n.description
+                else -> ""
+            })
             if (!safe(n.text)) return@mapNotNull null
             fun allowed(s: String) = navigation.matches(s) || s.length >= 2 && goal.contains(s, true)
             val requested = n.labels.any(::allowed) || (!privateChat && n.labels.any { search.containsMatchIn(it) || it.endsWith(".pdf", true) })

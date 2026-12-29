@@ -552,10 +552,14 @@ class FloatingMascotOverlayService : Service() {
         runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE)) }
         stagePill?.transcript = ""
         setState(if (auto) "Listening for follow-up…" else "Connecting voice…")
+        retryGoal?.takeIf { now() < it.second }?.let {
+            stagePill?.transcript = "↻ " + TurnLanguage.forCode(currentLanguage).again
+        }
     }
 
     private fun beginTranscript(raw: String, detectedLanguage: String, origin: DraftTarget? = null) {
         if (Shield.active) return
+        conversation.expire()
         Latency.log("speech_to_transcript", recognitionStart)
         recognitionStart = 0L
         val spoken = WakePhrase.command(raw) ?: raw
@@ -845,8 +849,10 @@ class FloatingMascotOverlayService : Service() {
             english.contains("choose", true) -> words.choose
             else -> words.retry
         }
-        setState(message + if (safeRetry) " · Say “retry”" else "")
+        val reason = if (safeRetry && !message.contains(words.again, true)) "$message · ${words.again}" else message
+        setState(reason)
         speakText(message, taskGeneration)
+        stagePill?.transcript = reason
     }
 
     private fun editCurrentField(edit: DraftEdit, generation: Long, origin: DraftTarget?) {
@@ -1060,8 +1066,7 @@ class FloatingMascotOverlayService : Service() {
         val action = plan.optString("action")
         if (action == "open_app" && Execution.moreThanLaunch(currentGoal)) plan.put("is_terminal", false)
         if (taskShowMe && action in setOf("home", "open_app", "open_url", "web_search", "search_youtube", "back")) {
-            setTaskBusy(false)
-            setState("Open the requested screen to continue")
+            recover("Open the requested screen and say try again.", "पहले वह स्क्रीन खोलें और ‘फिर से’ बोलें।")
             return
         }
         val last = steps.optJSONObject(steps.length() - 1)
@@ -1203,6 +1208,15 @@ class FloatingMascotOverlayService : Service() {
                 hideSpotlight()
                 guidedNext = null
                 val verified = interacted && (action != "tap" || service.verifyAction(plan, before, null, clickVersion, bounds))
+                if (!coordinator.isCurrent(generation) || taskCancelled || Shield.active) return@observe
+                if (verified && action == "tap") {
+                    val expected = goalState?.targetPackage
+                    val fresh = service.liveScreen()
+                    if (!expected.isNullOrBlank() && !Execution.moreThanLaunch(currentGoal) &&
+                        plan.optString("target_text").equals(goalState?.targetApp, true) && fresh.matchesLaunch(expected)) {
+                        plan.put("is_terminal", true)
+                    }
+                }
                 if (!verified) {
                     recover("I couldn't verify the highlighted step. Please try again.", "घेरे वाले बटन की पुष्टि नहीं हुई। फिर बोलें।")
                     addActivity("Ollie paused", "The highlighted step was not verified")
@@ -1516,8 +1530,8 @@ class FloatingMascotOverlayService : Service() {
                             recover("Open the correct chat and repeat your request.", "सही चैट खोलकर फिर बोलें।")
                             return@observe
                         }
-                        if (draft.isNotEmpty() && editor.text != draft && (editor.text.isNotBlank() ||
-                            !PlannerScreen.safe(draft) || !access.writeDraft(DraftTarget(chat, editor), draft))) {
+                        if (!PlannerScreen.safe(editor.text) || (draft.isNotEmpty() && editor.text != draft && (editor.text.isNotBlank() ||
+                            !PlannerScreen.safe(draft) || !access.writeDraft(DraftTarget(chat, editor), draft)))) {
                             recover("Check the chat. I couldn't safely update the draft.", "चैट में ड्राफ्ट जाँचें।")
                             return@observe
                         }
@@ -1697,6 +1711,7 @@ class FloatingMascotOverlayService : Service() {
         contactSheet = null
         follow.clear()
         if (clearContext) { conversation.clear(); retryGoal = null }
+        recognitionStart = 0L
         guidedNext = null
         lastSpoken = ""
         // Barge-in can be the answer to a clarification. Explicit Stop always forgets it.

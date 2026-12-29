@@ -644,7 +644,7 @@ def _file_search_next_action(
             search_buttons.append(node)
     if search_fields:
         node = search_fields[0]
-        label = str(node.get("hint") or node.get("text") or node.get("contentDescription") or "Search files")
+        label = str(node.get("hint") or node.get("text") or node.get("contentDescription") or str(node.get("resource_id") or "").split("/")[-1] or "Search files")
         return PlannedAction(
             action=NextAction.TYPE, target_node_id=str(node.get("id") or "") or None,
             target_text=label, input_text=query, submit_search=True,
@@ -682,6 +682,14 @@ def _file_search_result_action(
         exact_filename = bool(re.search(r"\.[a-z0-9]{2,5}\b", query, re.IGNORECASE)) and bool(re.search(r"(?<![\w.-])" + re.escape(query) + r"(?![\w.-])", display, re.I))
         known_document = "." not in query and bool(terms) and all(term in compact for term in terms)
         if exact_filename or known_document:
+            # Keep the child's exact label and ID. Android validates it again, then walks
+            # to its clickable parent. Joining description and text breaks live rebinding.
+            labels = [str(node.get(k) or "").strip() for k in ("text", "contentDescription", "hint")]
+            label = next((v for v in labels if v and (
+                query.casefold() in v.casefold() if exact_filename else all(term in v.casefold() for term in terms)
+            )), None)
+            if not label or len(label) > 160:
+                continue
             target = node
             seen = {str(node.get("id") or "")}
             for _ in range(4):
@@ -694,7 +702,7 @@ def _file_search_result_action(
                 seen.add(parent_id)
                 target = by_id[parent_id]
             if target.get("clickable"):
-                candidates.append((target, display or query))
+                candidates.append((node, label))
     if len(candidates) != 1:
         return None
     node, label = candidates[0]

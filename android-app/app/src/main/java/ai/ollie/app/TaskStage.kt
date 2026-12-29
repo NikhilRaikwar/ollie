@@ -54,7 +54,9 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
         title.setPadding(dp(5), 0, dp(6), 0)
         row.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         stopButton.apply {
-            text = "Stop"; textSize = 12f; gravity = Gravity.CENTER
+            setText(R.string.stop_task); textSize = 12f; gravity = Gravity.CENTER
+            minimumHeight = dp(48)
+            minimumWidth = dp(48)
             setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable().apply { setColor(0xFF0369A1.toInt()); cornerRadius = dp(16).toFloat() }
             setPadding(dp(10), dp(6), dp(10), dp(6))

@@ -11,8 +11,9 @@ import kotlin.math.sin
 /** Transparent and non-touchable when installed as an overlay window. */
 class SpotlightView(context: Context, private val screenBounds: Rect) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val location = IntArray(2)
+    private val rings = listOf(0x2238BDF8 to 15f, 0x5538BDF8 to 8f, 0xFF38BDF8.toInt() to 3f)
     override fun onDraw(canvas: Canvas) {
-        val location = IntArray(2)
         getLocationOnScreen(location)
         val d = resources.displayMetrics.density
         val pad = (3 + sin(SystemClock.uptimeMillis() / 260.0)).toFloat() * d
@@ -20,7 +21,7 @@ class SpotlightView(context: Context, private val screenBounds: Rect) : View(con
         val top = screenBounds.top - location[1] - pad
         val right = screenBounds.right - location[0] + pad
         val bottom = screenBounds.bottom - location[1] + pad
-        for ((color, stroke) in listOf(0x2238BDF8 to 15f, 0x5538BDF8 to 8f, 0xFF38BDF8.toInt() to 3f)) {
+        for ((color, stroke) in rings) {
             paint.color = color
             paint.strokeWidth = stroke * d
             canvas.drawRoundRect(left, top, right, bottom, 12*d, 12*d, paint)

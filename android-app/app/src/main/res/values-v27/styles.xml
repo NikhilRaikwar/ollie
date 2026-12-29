@@ -1,0 +1,6 @@
+<resources>
+    <style name="AppTheme" parent="OllieBaseTheme">
+        <item name="android:navigationBarColor">#FFF9EF</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

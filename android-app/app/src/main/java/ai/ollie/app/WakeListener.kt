@@ -92,14 +92,14 @@ internal class WakeListener(
         override fun run() {
             if (!allowed()) release()
             else if (recognizer == null && SystemClock.elapsedRealtime() >= next) {
-                if (runCatching { listen() }.isFailure) { stop(); unavailable(); return }
+                if (!runCatching { listen() }.getOrDefault(false)) { stop(); unavailable(); return }
             }
             handler.postDelayed(this, 350)
         }
     }
 
-    private fun listen() {
-        check(Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+    private fun listen(): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return false
         val engine = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = engine
         handler.postDelayed(deadline, 15000)
@@ -140,5 +140,6 @@ internal class WakeListener(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
+        return true
     }
 }

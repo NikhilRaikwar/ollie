@@ -1,10 +1,11 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="OllieBaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#65BDEB</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:statusBarColor">#FFF9EF</item>
-        <item name="android:navigationBarColor">#FFF9EF</item>
-        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="AppTheme" parent="OllieBaseTheme">
+        <item name="android:navigationBarColor">#263744</item>
     </style>
 </resources>

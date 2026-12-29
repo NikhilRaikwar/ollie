@@ -17,7 +17,6 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -92,7 +91,7 @@ class FloatingMascotOverlayService : Service() {
     private val longPressAction = Runnable {
         if (!dragged) {
             longPressed = true
-            menu?.visibility = if (menu?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            bubble?.performLongClick()
         }
     }
 
@@ -218,17 +217,28 @@ class FloatingMascotOverlayService : Service() {
             setPadding(dp(5), dp(5), dp(5), dp(5))
         }
         val bubbleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val button = FrameLayout(this).apply {
+        val button = object : FrameLayout(this) {
+            override fun onTouchEvent(event: MotionEvent): Boolean = handleTouch(this, event)
+            override fun performClick(): Boolean {
+                super.performClick()
+                onBubbleTap()
+                return true
+            }
+        }.apply {
             setBackgroundResource(R.drawable.ollie_bubble)
             contentDescription = "Tap Ollie to speak. Long press for screen actions."
             isClickable = true
+            setOnLongClickListener {
+                menu?.visibility = if (menu?.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                true
+            }
         }
         val image = AnimatedOllieView(this).apply {
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         button.addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
         val label = TextView(this).apply {
-            text = "Ready"
+            setText(R.string.ready)
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(0xFF263744.toInt())
@@ -287,7 +297,6 @@ class FloatingMascotOverlayService : Service() {
         bubble = button
         root = rootView
         layout = params
-        button.setOnTouchListener { view, event -> handleTouch(view, event) }
         if (rootView.isAttachedToWindow) {
             runCatching { manager.updateViewLayout(rootView, params) }
         } else {
@@ -332,7 +341,7 @@ class FloatingMascotOverlayService : Service() {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressAction)
-                val dismiss = event.action == MotionEvent.ACTION_UP && isOverDismissTarget(event.rawX, event.rawY)
+                val dismiss = dragged && event.action == MotionEvent.ACTION_UP && isOverDismissTarget(event.rawX, event.rawY)
                 hideDismissTarget()
                 if (dismiss) {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -341,7 +350,6 @@ class FloatingMascotOverlayService : Service() {
                 }
                 if (!dragged && !longPressed && event.action == MotionEvent.ACTION_UP) {
                     view.performClick()
-                    onBubbleTap()
                 }
                 return true
             }
@@ -368,7 +376,7 @@ class FloatingMascotOverlayService : Service() {
     private fun safeMic(auto: Boolean): Boolean = runCatching {
         if (Shield.active || ScanSpeaker.blocksMic() || now() < callPauseUntil) return false
         val mode = getSystemService(android.media.AudioManager::class.java).mode
-        val known = checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == 0
+        val known = checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
         getSystemService(android.os.PowerManager::class.java).isInteractive &&
             !getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked &&
             mode == android.media.AudioManager.MODE_NORMAL &&
@@ -1441,7 +1449,7 @@ class FloatingMascotOverlayService : Service() {
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }, LinearLayout.LayoutParams(dp(42), dp(42)))
         heading.addView(TextView(this).apply {
-            text = "Ollie wants to check one thing"
+            setText(R.string.review_step)
             textSize = 18f
             setTextColor(0xFF263744.toInt())
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -1455,7 +1463,7 @@ class FloatingMascotOverlayService : Service() {
             setPadding(0, dp(10), 0, dp(12))
         })
         panel.addView(TextView(this).apply {
-            text = "Next: ${actionPreview(plan)}"
+            text = getString(R.string.next_step, actionPreview(plan))
             textSize = 14f
             setTextColor(0xFF263744.toInt())
             setPadding(dp(12), dp(11), dp(12), dp(11))
@@ -1466,7 +1474,7 @@ class FloatingMascotOverlayService : Service() {
         })
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; setPadding(0, dp(12), 0, 0) }
         buttons.addView(Button(this).apply {
-            text = "Cancel"
+            setText(android.R.string.cancel)
             setTextColor(0xFF263744.toInt())
             background = GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(16).toFloat(); setStroke(dp(1), 0xFFE7E2D8.toInt()) }
             setOnClickListener {
@@ -1480,7 +1488,7 @@ class FloatingMascotOverlayService : Service() {
             }
         })
         buttons.addView(Button(this).apply {
-            text = "Yes, do it"
+            setText(R.string.approve_step)
             setTextColor(0xFFFFFFFF.toInt())
             background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = dp(16).toFloat() }
             setOnClickListener {
@@ -2020,10 +2028,8 @@ class FloatingMascotOverlayService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Ollie voice helper", NotificationManager.IMPORTANCE_LOW))
-        }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Ollie voice helper", NotificationManager.IMPORTANCE_LOW))
     }
 
     private fun buildNotification(): Notification {

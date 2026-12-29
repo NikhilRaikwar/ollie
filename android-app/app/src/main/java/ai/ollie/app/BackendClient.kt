@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit
 
 object BackendClient {
     private val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<okhttp3.Call>()
-    fun cancelAll() { calls.forEach { it.cancel() }; calls.clear() }
+    private val epochs = RequestEpoch()
+    fun cancelAll() { epochs.stop(); calls.forEach { it.cancel() }; calls.clear() }
     private val executor = Executors.newCachedThreadPool()
     private val mainThread = Handler(Looper.getMainLooper())
     private val utf8 = StandardCharsets.UTF_8
@@ -33,7 +34,7 @@ object BackendClient {
     }
 
     fun feedback(baseUrl: String, message: String, id: String, callback: (Result<JSONObject>) -> Unit) =
-        async(callback, retry = false) {
+        async(callback, retry = false, scoped = false) {
             postJson("$baseUrl/api/feedback", JSONObject().put("message", message).put("submission_id", id))
         }
 
@@ -85,7 +86,7 @@ object BackendClient {
         languageCode: String,
         focus: String,
         callback: (Result<JSONObject>) -> Unit,
-    ) = async(callback, retry = false) {
+    ) = async(callback, retry = false, scoped = false) {
         multipart(
             "$baseUrl/api/doc",
             fields = mapOf("language_code" to languageCode, "focus" to focus),
@@ -138,7 +139,10 @@ object BackendClient {
         // Voice Stop must not cancel a form the user is submitting separately.
         if (!document && request.url.encodedPath != "/api/feedback") calls.add(call)
         try {
+            val start = android.os.SystemClock.elapsedRealtime()
             return call.execute().use { response ->
+                if (request.url.encodedPath in setOf("/api/agent-goal", "/api/agent-step"))
+                    Latency.log("planning", start)
                 val bytes = response.body?.bytes() ?: ByteArray(0)
                 if (!response.isSuccessful) {
                     val detail = runCatching { JSONObject(bytes.toString(utf8)).optString("detail") }.getOrDefault("")
@@ -154,9 +158,13 @@ object BackendClient {
         callback: (Result<T>) -> Unit,
         onRetry: () -> Unit = {},
         retry: Boolean = true,
+        scoped: Boolean = true,
         work: () -> T,
     ) {
+        val turn = epochs.current()
+        fun allowed() = !scoped || epochs.accepts(turn)
         executor.execute {
+            if (!allowed()) return@execute
             val result = runCatching {
                 try {
                     work()
@@ -165,10 +173,11 @@ object BackendClient {
                     if (!retry || !shouldRetry) throw error
                     onRetry()
                     Thread.sleep(250)
+                    if (!allowed()) return@execute
                     work()
                 }
             }
-            mainThread.post { callback(result) }
+            mainThread.post { if (allowed()) callback(result) }
         }
     }
 }

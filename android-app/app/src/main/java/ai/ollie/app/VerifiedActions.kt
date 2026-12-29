@@ -40,7 +40,7 @@ internal suspend fun OllieAccessibilityService.verifyAction(
                     expectedBounds.contains(observation.bounds.centerX(), observation.bounds.centerY()) ||
                     observation.bounds.contains(expectedBounds.centerX(), expectedBounds.centerY()))
         }
-        if (clicked) return true
+        if (!clicked && ScreenIndex.signature(snapshotActiveWindow()) == previous) return false
     }
     if (action == "type" && id != null) {
         fun matches() = requeryTarget(id, old, editable = true)?.let {
@@ -66,7 +66,8 @@ internal suspend fun OllieAccessibilityService.verifyAction(
             return@awaitScreen node.isCheckable && node.isChecked == desired
         }
         val current = snapshotActiveWindow()
-        current.optString("package").isNotBlank() && ScreenIndex.signature(current) != previous
+        val ui = ScreenIndex.context(current)
+        !ui.loading && !ui.chooser && ui.pkg.isNotBlank() && ScreenIndex.signature(current) != previous
     }
     return verified
 }

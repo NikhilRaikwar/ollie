@@ -62,6 +62,8 @@ class NextAction(str, Enum):
     WEB_SEARCH = "web_search"
     ASK_CONFIRMATION = "ask_confirmation"
     DONE = "done"
+    FAILED = "failed"
+    NEEDS_USER = "needs_user"
 
 
 class PlanRequest(BaseModel):
@@ -102,6 +104,7 @@ class PlanRequest(BaseModel):
 class PlannedAction(BaseModel):
     action: NextAction
     is_terminal: bool = False
+    answer_only: bool = False
     target_node_id: str | None = None
     target_text: str | None = None
     target_bounds: list[int] | None = None
@@ -220,6 +223,20 @@ def translate_english(client: SarvamAI, text: str, language_code: str) -> str:
 def finalize_plan(plan: PlannedAction, request: PlanRequest) -> PlannedAction:
     action = plan.action
     goal = request.goal
+    # Model-proposed completion is not evidence. Only the client observes postconditions.
+    plan.answer_only = False
+    if action == NextAction.DONE:
+        answer = (_is_explanatory_question(goal) and not is_show_me_goal(goal)) or goal.startswith("Read this screen aloud")
+        last = request.step_history[-1] if request.step_history else {}
+        if answer:
+            plan.answer_only = True
+        elif not (isinstance(last, dict) and last.get("verified") is True and last.get("goal_met") is True):
+            return PlannedAction(action=NextAction.NEEDS_USER, spoken_reply="I couldn't verify the result. Check the screen and say try again.",
+                                 reasoning_short="No verified end state.")
+    if action in {NextAction.FAILED, NextAction.NEEDS_USER}:
+        plan.is_terminal = False
+        plan.requires_confirmation = False
+        return plan
     follow_up = bool(re.search(r"\b(?:then|after|and|aur|phir|jaakar|jaake|search|find|play|type)\b|और|फिर|ढूंढ|चलाओ", goal, re.I))
     if action == NextAction.TAP and plan.is_terminal and plan.requires_confirmation:
         return plan
@@ -839,7 +856,7 @@ def _safe_plan(
         plan = PlannedAction.model_validate_json(content)
     except Exception:
         return PlannedAction(
-            action=NextAction.ASK_CONFIRMATION,
+            action=NextAction.FAILED,
             target_node_id=None,
             target_text=None,
             input_text=None,
@@ -946,7 +963,7 @@ def _safe_plan(
             if next_file_step:
                 return next_file_step
             return PlannedAction(
-                action=NextAction.DONE, is_terminal=True, requires_confirmation=False,
+                action=NextAction.NEEDS_USER, is_terminal=False, requires_confirmation=False,
                 spoken_reply=_file_search_reply("no_search", "", language_code, language_style),
                 reasoning_short="The current Files screen does not expose a searchable control.",
             )
@@ -955,7 +972,7 @@ def _safe_plan(
             return result_step
         if not result_step:
             return PlannedAction(
-                action=NextAction.ASK_CONFIRMATION, requires_confirmation=False,
+                action=NextAction.NEEDS_USER, requires_confirmation=False,
                 spoken_reply=_file_search_reply("no_result", file_query, language_code, language_style),
                 reasoning_short="Blocked unrelated navigation after a local file search.",
             )
@@ -1064,7 +1081,7 @@ def _safe_plan(
             or re.search(r"aadhaar|aadhar|आधार|\bfiles?\b|file manager", goal, re.IGNORECASE)
         )
         if previous_action == "scroll" or sensitive_navigation_goal:
-            plan.action = NextAction.DONE
+            plan.action = NextAction.NEEDS_USER
             plan.direction = None
             plan.spoken_reply = _question_answer_fallback(language_code, language_style)
             plan.reasoning_short = "Stopped repeated scrolling; gave the user a safe next step."
@@ -1156,7 +1173,7 @@ def _show_me_next_step(
         plan.reasoning_short = "Show Me: spotlight the visible next control and wait for the user."
         return plan
     target = candidates[0]
-    plan.action = NextAction.DONE
+    plan.action = NextAction.NEEDS_USER
     plan.target_node_id = None
     plan.package_name = None
     plan.url = None
@@ -1297,7 +1314,7 @@ def _plan(client: SarvamAI, request: PlanRequest) -> PlannedAction:
     except Exception:
         plan = None
     if plan is None:
-        return PlannedAction(action=NextAction.ASK_CONFIRMATION, spoken_reply="Please try again.",
+        return PlannedAction(action=NextAction.ASK_CONFIRMATION if SENSITIVE_ACTION.search(request.goal) else NextAction.FAILED, spoken_reply="Please try again.",
                              reasoning_short="No valid action available.")
     if re.search(r"\b(pay|payment|upi|delete|remove|checkout|transfer|erase)\b|मिटा|भुगतान|हटाओ",
                  request.goal + " " + (plan.target_text or ""), re.I):

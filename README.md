@@ -32,7 +32,7 @@ You have a message to write, a PDF to find and a bill you keep putting off. Olli
 
 Built for **Sarvam AI Year-End Hackathon · Resolution 05 · Stop Procrastinating**.
 
-> **Testing build** · The features below describe the current source. The APK link above follows the latest public release. The website simulates phone interactions in your browser.
+> **Ollie v1.1.0** · [Download the signed Android APK](https://github.com/NikhilRaikwar/ollie/releases/download/v1.1.0/ollie.apk) or [try the browser simulation](https://ollie.nikhilraikwar.me/). No Ollie account is required. The Android app needs internet access for voice and document requests.
 
 ### Try a conversation
 
@@ -111,7 +111,7 @@ Hindi, Tamil, Telugu, Marathi, Bengali, Gujarati, Kannada, Malayalam, Punjabi an
 
 ## Quick Install on Android
 
-1. Download `ollie.apk` from [GitHub Releases](https://github.com/NikhilRaikwar/ollie/releases/latest).
+1. Download `ollie.apk` from [GitHub Releases](https://github.com/NikhilRaikwar/ollie/releases/latest). Keep Play Protect on. Allow installation from your browser or file manager only for a trusted download. If Android blocks installation or flags the file as harmful, stop and use the browser preview.
 2. Install it, grant microphone and overlay access, and enable **Ollie screen helper** in Android Accessibility settings.
 3. Open Ollie, grant the permissions you choose, tap **Wake Ollie**, then tap the floating bubble to speak. The microphone is not left listening for a wake phrase in the background.
 

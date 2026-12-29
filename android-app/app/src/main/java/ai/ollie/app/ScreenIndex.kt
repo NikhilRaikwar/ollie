@@ -33,7 +33,7 @@ internal class ScreenIndex {
             id, node.viewIdResourceName.orEmpty(),
             if (privateField || node.isShowingHintText) "" else node.text?.toString().orEmpty().take(2000),
             if (privateField) "" else node.contentDescription?.toString().orEmpty().take(300),
-            if (Build.VERSION.SDK_INT >= 26 && !privateField) node.hintText?.toString().orEmpty().take(300) else "",
+            if (!privateField) node.hintText?.toString().orEmpty().take(300) else "",
             node.className?.toString().orEmpty(), parent, node.isEditable && !privateField, node.isClickable && !privateField,
             node.isScrollable, node.isCheckable, if (node.isCheckable) node.isChecked else null,
             node.isFocused, node.isVisibleToUser, node.isEnabled,

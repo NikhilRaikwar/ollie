@@ -17,7 +17,7 @@ internal object PlannerScreen {
         return nodes.mapNotNull { n ->
             if (!n.visible || !n.enabled || !safe(n.resourceId.substringAfterLast('/')) ||
                 !safe(n.hint) || !safe(n.description)) return@mapNotNull null
-            if (n.editable) return@mapNotNull n.copy(text = "", description = "", hint = n.hint.take(60))
+            if (n.editable) return@mapNotNull n.copy(text = "", description = "", hint = if (search.containsMatchIn(n.description)) "Search" else n.hint.take(60))
             if (!safe(n.text)) return@mapNotNull null
             fun allowed(s: String) = navigation.matches(s) || s.length >= 2 && goal.contains(s, true)
             val requested = n.labels.any(::allowed) || (!privateChat && n.labels.any { search.containsMatchIn(it) || it.endsWith(".pdf", true) })

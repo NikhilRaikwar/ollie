@@ -66,8 +66,8 @@ internal object GoalPhrases {
             "od-IN" -> "YouTube ରେ ଖୋଜିବା ସରିଲା।"
             else -> "The YouTube search is ready."
         }
-        if (key == "app_opened") return if (language == "hi-IN") "$appName खुल गया।" else "$appName is open."
-        if (key == "website_opened") return if (language == "hi-IN") "वेबसाइट खुल गई।" else "The website is open."
+        if (key == "app_opened" && language in setOf("hi-IN", "en-IN")) return if (language == "hi-IN") "$appName खुल गया।" else "$appName is open."
+        if (key == "website_opened" && language in setOf("hi-IN", "en-IN")) return if (language == "hi-IN") "वेबसाइट खुल गई।" else "The website is open."
         val localized = mapOf(
             "hi-IN" to mapOf("wifi_on" to "Wi-Fi चालू कर दिया।", "wifi_off" to "Wi-Fi बंद कर दिया।", "bluetooth_on" to "Bluetooth चालू कर दिया।", "bluetooth_off" to "Bluetooth बंद कर दिया।", "file_found" to "फ़ाइल मिल गई।", "explained" to "मैंने समझा दिया।", "done" to "हो गया। अब आप आगे बढ़ सकते हैं।"),
             "ta-IN" to mapOf("wifi_on" to "Wi-Fi இயக்கப்பட்டது.", "wifi_off" to "Wi-Fi அணைக்கப்பட்டது.", "bluetooth_on" to "Bluetooth இயக்கப்பட்டது.", "bluetooth_off" to "Bluetooth அணைக்கப்பட்டது.", "file_found" to "கோப்பு கிடைத்தது.", "explained" to "விளக்கிவிட்டேன்.", "done" to "முடிந்தது. இப்போது தொடரலாம்."),
@@ -80,7 +80,8 @@ internal object GoalPhrases {
             "pa-IN" to mapOf("wifi_on" to "Wi-Fi ਚਾਲੂ ਕਰ ਦਿੱਤਾ।", "wifi_off" to "Wi-Fi ਬੰਦ ਕਰ ਦਿੱਤਾ।", "bluetooth_on" to "Bluetooth ਚਾਲੂ ਕਰ ਦਿੱਤਾ।", "bluetooth_off" to "Bluetooth ਬੰਦ ਕਰ ਦਿੱਤਾ।", "file_found" to "ਫ਼ਾਈਲ ਮਿਲ ਗਈ।", "explained" to "ਸਮਝਾ ਦਿੱਤਾ।", "done" to "ਹੋ ਗਿਆ। ਹੁਣ ਅੱਗੇ ਵਧੋ।"),
             "od-IN" to mapOf("wifi_on" to "Wi-Fi ଚାଲୁ କରିଦେଲି।", "wifi_off" to "Wi-Fi ବନ୍ଦ କରିଦେଲି।", "bluetooth_on" to "Bluetooth ଚାଲୁ କରିଦେଲି।", "bluetooth_off" to "Bluetooth ବନ୍ଦ କରିଦେଲି।", "file_found" to "ଫାଇଲ୍ ମିଳିଗଲା।", "explained" to "ବୁଝାଇଦେଲି।", "done" to "ହୋଇଗଲା। ଏବେ ଆଗକୁ ବଢ଼ନ୍ତୁ।"),
         )
-        return localized[language]?.get(key) ?: when (key) {
+        val responses = localized[language]
+        return responses?.get(key) ?: responses?.get("done") ?: when (key) {
             "wifi_on" -> "Wi-Fi is on."
             "wifi_off" -> "Wi-Fi is off."
             "bluetooth_on" -> "Bluetooth is on."

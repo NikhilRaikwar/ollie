@@ -33,7 +33,13 @@ jobs:
       - name: Configure Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build release APK or debug fallback
+      - name: Run Android unit tests and lint
+        working-directory: android-app
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest lintDebug --no-daemon
+
+      - name: Build signed APK (debug allowed only on ordinary branch pushes)
         working-directory: android-app
         env:
           OLLIE_KEYSTORE_BASE64: ${{ secrets.OLLIE_KEYSTORE_BASE64 }}
@@ -41,12 +47,20 @@ jobs:
           OLLIE_KEY_ALIAS: ${{ secrets.OLLIE_KEY_ALIAS }}
           OLLIE_KEY_PASSWORD: ${{ secrets.OLLIE_KEY_PASSWORD }}
         run: |
-          chmod +x ./gradlew
+          set -euo pipefail
+          trap 'rm -f app/ollie-release.jks' EXIT
           if [ -n "$OLLIE_KEYSTORE_BASE64" ] && [ -n "$OLLIE_KEYSTORE_PASSWORD" ] && [ -n "$OLLIE_KEY_ALIAS" ] && [ -n "$OLLIE_KEY_PASSWORD" ]; then
             printf '%s' "$OLLIE_KEYSTORE_BASE64" | base64 --decode > app/ollie-release.jks
             chmod 600 app/ollie-release.jks
             ./gradlew :app:assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk ../ollie.apk
+            signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+            cert="$("$signer" verify --print-certs ../ollie.apk)"
+            if grep -qi "CN=Android Debug" <<< "$cert"; then exit 1; fi
+            grep 'certificate SHA-256 digest:' <<< "$cert"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "Release signing is required for manual and tagged builds."
+            exit 1
           else
             ./gradlew :app:assembleDebug --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../ollie.apk

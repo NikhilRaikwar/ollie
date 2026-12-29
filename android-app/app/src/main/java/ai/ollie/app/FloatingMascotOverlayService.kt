@@ -238,7 +238,10 @@ class FloatingMascotOverlayService : Service() {
         }
         val bubbleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val button = object : FrameLayout(this) {
-            override fun onTouchEvent(event: MotionEvent): Boolean = handleTouch(this, event)
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (handleTouch(this, event)) performClick()
+                return true
+            }
             override fun performClick(): Boolean {
                 super.performClick()
                 onBubbleTap()
@@ -333,6 +336,7 @@ class FloatingMascotOverlayService : Service() {
         }
     }
 
+    // Returns true only for a completed tap. The view owns performClick for accessibility.
     private fun handleTouch(view: View, event: MotionEvent): Boolean {
         val params = layout ?: return false
         when (event.action) {
@@ -344,7 +348,7 @@ class FloatingMascotOverlayService : Service() {
                 startX = params.x
                 startY = params.y
                 handler.postDelayed(longPressAction, 520)
-                return true
+                return false
             }
             MotionEvent.ACTION_MOVE -> {
                 val deltaX = event.rawX - downX
@@ -357,7 +361,7 @@ class FloatingMascotOverlayService : Service() {
                     root?.let { overlay -> runCatching { windowManager?.updateViewLayout(overlay, params) } }
                     updateDismissTarget(event.rawX, event.rawY)
                 }
-                return true
+                return false
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressAction)
@@ -366,15 +370,12 @@ class FloatingMascotOverlayService : Service() {
                 if (dismiss) {
                     view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                     stopSelf()
-                    return true
+                    return false
                 }
-                if (!dragged && !longPressed && event.action == MotionEvent.ACTION_UP) {
-                    view.performClick()
-                }
-                return true
+                return !dragged && !longPressed && event.action == MotionEvent.ACTION_UP
             }
         }
-        return true
+        return false
     }
 
     private fun addMenuItem(parent: LinearLayout, title: String, action: () -> Unit) {
@@ -468,7 +469,7 @@ class FloatingMascotOverlayService : Service() {
             private fun current() = voiceCapture === session
             override fun speechStarted() {
                 if (!current()) return
-                if (!voiceTurnActive) recognitionStart = Latency.start()
+                if (recognitionStart == 0L) recognitionStart = Latency.start()
                 if (!voiceTurnActive || dictationOrigin == null) {
                     val origin = OllieAccessibilityService.current()?.liveScreen()
                     dictationOrigin = origin?.editor()?.let { DraftTarget(origin, it) }
@@ -528,9 +529,11 @@ class FloatingMascotOverlayService : Service() {
                 voiceTurnActive = false
                 setTaskBusy(false)
                 if (auto) { setState("Ready") } else setState("No speech detected")
+                if (!wakePaused && isRunning) wakeListener.start()
             }
         }
         wakeListener.stop()
+        recognitionStart = 0L
         val capture = VoiceCapture(baseUrl, id, listener, auto) {
             audioFocus.owns(AudioController.Owner.MIC) && permitted() && safeMic(auto)
         }
@@ -566,6 +569,11 @@ class FloatingMascotOverlayService : Service() {
             return
         }
         if (follow.stop(text)) { wakePaused = true; wakeListener.stop(); cancelCurrentTask(); setState("Ready"); return }
+        if (!PlannerScreen.safe(text) && (ScreenPolicy.protectedLabel(text) || DraftEdit.parse(text) != null)) {
+            cancelCurrentTask(log = false)
+            setState("Please handle private information yourself")
+            return
+        }
         val advance = guidedNext
         if (advance != null && text.trim().trimEnd('.', '!').lowercase() in setOf("done","next","next step","ho gaya","हो गया","अगला") + TurnLanguage.languages.values.map { it.next }) {
             val language = LocalIntentRouter.languageStyle(text, detectedLanguage)
@@ -611,6 +619,7 @@ class FloatingMascotOverlayService : Service() {
         goalState = null
         retryActionKey = null
         val generation = coordinator.interrupt()
+        val routeStart = Latency.start()
         taskCancelled = false
         currentGoal = goal
         taskShowMe = getSharedPreferences("ollie_preferences", Context.MODE_PRIVATE).getBoolean("show_me", false) ||
@@ -643,7 +652,9 @@ class FloatingMascotOverlayService : Service() {
                 if (taskCancelled || generation != taskGeneration) return@runCurrent
                 setTaskBusy(false)
                 setState(if (ok) "All set" else "Please check Settings")
+                Latency.log("execution", routeStart)
                 if (ok) speakText(GoalPhrases.completion(goal, currentLanguage, currentLanguageStyle), generation)
+                else recover("Check the switch in Settings and say try again.", "सेटिंग में स्विच जाँचकर फिर से बोलें।")
             }
             return
         }
@@ -712,7 +723,9 @@ class FloatingMascotOverlayService : Service() {
                 setTaskBusy(false)
                 setState(if (ok) "All set" else "Please check Wi-Fi settings")
                 if (ok) addActivity("Wi-Fi state verified") else addActivity("Ollie paused", "Please use the Wi-Fi switch on screen.")
+                Latency.log("execution", routeStart)
                 if (ok) speakText(GoalPhrases.completion(goal, currentLanguage, currentLanguageStyle), generation)
+                else recover("Check the switch in Settings and say try again.", "सेटिंग में स्विच जाँचकर फिर से बोलें।")
             }
             return
         }
@@ -733,7 +746,9 @@ class FloatingMascotOverlayService : Service() {
                 setTaskBusy(false)
                 setState(if (ok) "All set" else "Please check Bluetooth settings")
                 if (ok) addActivity("Bluetooth state verified") else addActivity("Ollie paused", "Please use the Bluetooth switch on screen.")
+                Latency.log("execution", routeStart)
                 if (ok) speakText(GoalPhrases.completion(goal, currentLanguage, currentLanguageStyle), generation)
+                else recover("Check the switch in Settings and say try again.", "सेटिंग में स्विच जाँचकर फिर से बोलें।")
             }
             return
         }
@@ -861,7 +876,9 @@ class FloatingMascotOverlayService : Service() {
                 return
             }
             coordinator.runCurrent(generation) {
+                val editing = Latency.start()
                 val verified = runCatching { service.writeDraft(target, value) }.getOrDefault(false)
+                Latency.log("execution", editing)
                 if (generation != taskGeneration || taskCancelled || Shield.active) return@runCurrent
                 if (!verified) {
                     recover("Please check the text box. I couldn't verify the edit.", "टेक्स्ट बॉक्स देख लें। बदलाव की पुष्टि नहीं हुई।")
@@ -870,7 +887,13 @@ class FloatingMascotOverlayService : Service() {
                 conversation.chat.pin(screen, value, now())
                 setTaskBusy(false)
                 setState("All set")
-                speakText(if (currentLanguage == "hi-IN") "लिख दिया। एक बार देख लें।" else "Text updated. Please review it.", generation)
+                val reply = when {
+                    ChatMemory.chat(screen.pkg) -> TurnLanguage.forCode(currentLanguage).draft
+                    currentLanguage == "hi-IN" -> "लिख दिया। एक बार देख लें।"
+                    currentLanguage == "en-IN" -> "Text updated. Please review it."
+                    else -> GoalPhrases.completion("edit", currentLanguage, currentLanguageStyle)
+                }
+                speakText(reply, generation)
             }
         }
         if (edit.literal != null) {
@@ -1309,10 +1332,12 @@ class FloatingMascotOverlayService : Service() {
         steps.put(JSONObject().put("action", action).put("target_text", plan.optString("target_text"))
             .put("input_text", if (plan.optBoolean("submit_search")) plan.optString("input_text") else "")
             .put("verified", true).put("goal_met", plan.optBoolean("is_terminal")).put("key", tuple.hashCode().toString()))
-        addActivity(actionActivity(plan), "Step ${step + 1} of your request")
+        if (action != "search_youtube" || !plan.optBoolean("auto_play_first"))
+            addActivity(actionActivity(plan), "Step ${step + 1} of your request")
         if (plan.optBoolean("is_terminal")) {
             finishedReply = true
             if (action == "search_youtube" && plan.optBoolean("auto_play_first")) {
+                finishedReply = false
                 playFirstThenFinish(taskGeneration, 0, plan.optString("query"))
             } else {
                 setTaskBusy(false)
@@ -1407,6 +1432,7 @@ class FloatingMascotOverlayService : Service() {
                     if (!coordinator.isCurrent(generation) || taskCancelled) return@observe
                     setTaskBusy(false)
                     if (!player) { recover("Please check playback in YouTube.", "यूट्यूब पर वीडियो जाँच लें।"); return@observe }
+                    finishedReply = true
                     setState("All set")
                     addActivity("Opened YouTube player", "From your search for $query")
                     // Keep media audio out of the automatic cloud transcription window.

@@ -10,6 +10,7 @@ import kotlin.math.sin
 
 /** Transparent and non-touchable when installed as an overlay window. */
 class SpotlightView(context: Context, private val screenBounds: Rect) : View(context) {
+    constructor(context: Context) : this(context, Rect())
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val location = IntArray(2)
     private val rings = listOf(0x2238BDF8 to 15f, 0x5538BDF8 to 8f, 0xFF38BDF8.toInt() to 3f)

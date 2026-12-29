@@ -34,6 +34,7 @@ internal enum class TaskStage(val label: String) {
 
 /** Compact, touchable overlay. The stop control remains available throughout a task. */
 internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(context) {
+    constructor(context: Context) : this(context, {})
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
     private val title = TextView(context)
     private val caption = TextView(context)
@@ -81,6 +82,7 @@ internal class TaskStagePill(context: Context, stop: () -> Unit) : LinearLayout(
     }
 
     fun show(stage: TaskStage) {
+        title.maxLines = 2
         title.text = stage.label
         wave.listening = stage == TaskStage.LISTENING || stage == TaskStage.FOLLOW_UP
         wave.visibility = if (wave.listening) View.VISIBLE else View.GONE

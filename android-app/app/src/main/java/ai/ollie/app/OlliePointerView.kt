@@ -15,6 +15,7 @@ import kotlin.math.min
 internal class OlliePointerView(
     context: Context, private val start: PointF, private val target: Rect, private val label: String,
 ) : View(context) {
+    constructor(context: Context) : this(context, PointF(), Rect(), "")
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val art = context.getDrawable(R.drawable.ollie_plushie)
     private val d = resources.displayMetrics.density

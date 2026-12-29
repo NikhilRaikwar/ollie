@@ -109,6 +109,14 @@ internal class VoiceCapture(
         if (!runCatching { audio.startRecording(); true }.getOrDefault(false)) { releaseAudio(); return false }
         running.set(true)
         streaming = true
+        // A silent follow-up stays on device and consumes no upstream session.
+        if (!followUp) connect()
+        Thread({ readAudio() }, "ollie-voice").start()
+        return true
+    }
+
+    private fun connect() {
+        if (!running.get() || !allowed()) return
         val wsUrl = baseUrl.trimEnd('/').replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/ws/voice"
         socket = http.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -163,8 +171,6 @@ internal class VoiceCapture(
                 listener.streamStatus(false)
             }
         }, 8000)
-        Thread({ readAudio() }, "ollie-voice").start()
-        return true
     }
 
     private fun useFallbackStream(webSocket: WebSocket) {
@@ -209,12 +215,17 @@ internal class VoiceCapture(
                     } else if (heardSpeech) quietMs += count * 1000 / 16000
                     if (heardSpeech && (quietMs >= TurnTiming.silence || pcm.size() >= 16000 * 2 * 20)) localEnd = true
                 }
+                if (localStart) main.post {
+                    if (running.get() && allowed()) {
+                        listener.speechStarted()
+                        if (followUp) connect()
+                    }
+                }
                 if (streaming && ((localEnd && quietMs >= TurnTiming.silence + 160) || SystemClock.elapsedRealtime() - startedAt > 22000)) { finish(); break }
                 if (!streaming) {
-                    if (localStart) main.post { if (running.get()) listener.speechStarted() }
                     if (localEnd) { emitFallback(); break }
                 }
-                if (!hadFinal && !heardSpeech && SystemClock.elapsedRealtime() - startedAt > (if (followUp) 8000 else 10000)) {
+                if (!hadFinal && !heardSpeech && TurnTiming.expired(followUp, SystemClock.elapsedRealtime() - startedAt)) {
                     if (running.compareAndSet(true, false)) main.post { listener.unavailable() }
                     socket?.cancel()
                     break

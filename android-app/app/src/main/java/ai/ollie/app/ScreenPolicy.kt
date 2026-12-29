@@ -25,7 +25,7 @@ internal object ScreenPolicy {
     private val paymentClass = Regex("(?i)payment|checkout|upipin|upiactivity|upitransfer|bankingactivity|payactivity")
     fun paymentScreen(pkg: String, activity: String) = banking(pkg) || paymentClass.containsMatchIn(activity)
 
-    private val secret = Regex("""(?i)(?:^|[^a-z])(?:pin|otp|otpinput|pass word|pinentry|pincode|otpfield|pinfield|otpedittext|cvv|cvc|m?pin|password|passcode|passwd|pwd|upi pin|verification code|security code|one time (?:password|code)|authentication code|card number|enter code)(?:[^a-z]|$)|ओटीपी|पासवर्ड|पिन दर्ज|सत्यापन कोड""")
+    private val secret = Regex("""(?i)(?:^|[^a-z])(?:pin|otp|otpinput|pass word|pinentry|pincode|otpfield|pinfield|otpedittext|cvv|cvc|m?pin|password|passcode|passwd|pwd|upi pin|verification code|security code|one time (?:password|code)|authentication code|card number|enter code)(?:[^a-z]|$)|ओटीपी|पासवर्ड|पिन दर्ज|सत्यापन कोड|पासकोड|கடவுச்சொல்|పాస్‌వర్డ్|ಪಾಸ್‌ವರ್ಡ್|പാസ്‌വേഡ്|પાસવર્ડ|ਪਾਸਵਰਡ|পাসওয়ার্ড|ପାସୱାର୍ଡ""")
     private val camel = Regex("([a-z])([A-Z])")
     fun protectedLabel(value: String) = secret.containsMatchIn(
         value.replace(camel, "$1 $2").replace('_',' ').replace('-',' ')

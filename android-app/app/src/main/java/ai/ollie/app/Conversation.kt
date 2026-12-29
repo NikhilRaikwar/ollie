@@ -1,6 +1,7 @@
 package ai.ollie.app
 
 internal object TurnTiming {
+    fun expired(follow: Boolean, elapsed: Long) = elapsed >= (if (follow) 8000L else 10000L)
     const val silence = 1450
     fun waitFor(text: String, quiet: Int): Long {
         if (FollowUp().stop(text)) return 0

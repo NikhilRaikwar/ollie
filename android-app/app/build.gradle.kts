@@ -8,7 +8,7 @@ plugins {
 // Override either build with -PollieBackendUrl=https://your-test-backend.example
 val backendUrlOverride = providers.gradleProperty("ollieBackendUrl").orNull?.trim()?.takeIf { it.isNotEmpty() }
 val debugBackendUrl = backendUrlOverride ?: "http://127.0.0.1:8000"
-val releaseBackendUrl = backendUrlOverride ?: "https://ollie-backend-7bou.onrender.com"
+val releaseBackendUrl = backendUrlOverride ?: "https://ollie-i41w.onrender.com"
 val releaseKeystore = rootProject.file("app/ollie-release.jks")
 val releaseStorePassword = providers.environmentVariable("OLLIE_KEYSTORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("OLLIE_KEY_ALIAS").orNull
@@ -25,8 +25,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "ai.ollie.app.DeviceChecks"
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.1.1"
         buildConfigField("boolean", "OLLIE_BACKEND_URL_OVERRIDDEN", (backendUrlOverride != null).toString())
     }
 

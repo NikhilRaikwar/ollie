@@ -6,7 +6,7 @@ import org.junit.Test
 class ReleaseGateTest {
     @Test fun buildUsesTheExpectedBackendForItsVariant() {
         val local = "http://127.0.0.1:8000"
-        val production = "https://ollie-backend-7bou.onrender.com"
+        val production = "https://ollie-i41w.onrender.com"
         if (BuildConfig.BUILD_TYPE == "release") {
             assertNotEquals(local, BuildConfig.OLLIE_BACKEND_BASE_URL)
             assertFalse(BuildConfig.OLLIE_BACKEND_BASE_URL.startsWith("http://127.0.0.1"))

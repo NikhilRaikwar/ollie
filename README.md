@@ -32,7 +32,7 @@ You have a message to write, a PDF to find and a bill you keep putting off. Olli
 
 Built for **Sarvam AI Year-End Hackathon · Resolution 05 · Stop Procrastinating**.
 
-> **Ollie v1.1.0** · [Download the signed Android APK](https://github.com/NikhilRaikwar/ollie/releases/download/v1.1.0/ollie.apk) or [try the browser simulation](https://ollie.nikhilraikwar.me/). No Ollie account is required. The Android app needs internet access for voice and document requests.
+> **Ollie v1.1.1** · [Download the Android APK](https://github.com/NikhilRaikwar/ollie/releases/latest/download/ollie.apk) or [try the browser simulation](https://ollie.nikhilraikwar.me/). No Ollie account is required. The Android app needs internet access for voice and document requests.
 
 ### Try a conversation
 
@@ -161,7 +161,7 @@ Debug builds connect to http://127.0.0.1:8000 on the device. Start the backend f
     adb reverse tcp:8000 tcp:8000
     adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-Release builds default to `https://ollie-backend-7bou.onrender.com`. Use `-PollieBackendUrl=https://your-test-host.example` to override either build. A local release build is signed only when the release keystore and signing environment variables are available; GitHub Actions produces the signed testing APK when its release signing secrets are configured. Android requires matching signing certificates for in-place updates.
+Release builds default to `https://ollie-i41w.onrender.com`. Use `-PollieBackendUrl=https://your-test-host.example` to override either build. A local release build is signed only when the release keystore and signing environment variables are available; GitHub Actions produces the signed APK when its release signing secrets are configured. Android requires matching signing certificates for in-place updates.
 
 ### If Ollie cannot find a button
 

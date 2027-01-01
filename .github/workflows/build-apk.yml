@@ -71,7 +71,7 @@ jobs:
             echo "Release APK build blocked. Add repository secrets: ${missing_list}" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           else
-            ./gradlew :app:assembleDebug -PollieBackendUrl=https://ollie-backend-7bou.onrender.com --no-daemon
+            ./gradlew :app:assembleDebug -PollieBackendUrl=https://ollie-i41w.onrender.com --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../ollie.apk
             echo 'signing_type=debug-signed' >> "$GITHUB_OUTPUT"
             missing_list="$(IFS=', '; echo "${missing[*]}")"

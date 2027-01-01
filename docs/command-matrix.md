@@ -29,7 +29,7 @@ This matrix separates automated contract coverage from physical-device verificat
 
 - Backend tests are mocked/local; they do not spend Sarvam credits.
 - Latest local backend run: **42 passed** (`pytest -q --ignore=tests/smoke_test.py`). Paid Sarvam smoke calls were not run.
-- Android debug suite passed 97 tests. Both lint variants and APK builds passed. Release BuildConfig uses `https://ollie-backend-7bou.onrender.com`.
+- Android debug suite passed 97 tests. Both lint variants and APK builds passed. Release BuildConfig uses `https://ollie-i41w.onrender.com`.
 - Landing: `npm run typecheck` and `npm run build` passed.
 - Device checks confirmed Home, Settings, Scan & Explain, language options, Accessibility status, and overlay permission. The full multilingual matrix is still pending.
 - Test in a self-chat. Leave Send untouched and check that the recipient and time stay unchanged after each rewrite.
